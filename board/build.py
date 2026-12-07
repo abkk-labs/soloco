@@ -1,0 +1,955 @@
+#!/usr/bin/env python3
+"""SoloCo 进度看板：读取各项目里的状态卡（状态.md），生成一个本地网页。
+
+只读：不修改任何状态卡，也不保存数据。
+用法：
+    python3 board/build.py          生成 board/看板.html
+    python3 board/build.py --open   生成后用浏览器打开
+项目路径在配置文件里：先读 board/config.local.json（本机真实配置，不进仓库），
+没有就读 board/config.json（仓库里的公开示例）。
+
+只用于测试的参数：
+    --config <路径>              指定配置文件（相对路径按配置文件所在目录解析）
+    --now "YYYY-MM-DD HH:MM"     固定“现在”的时间
+
+实时刷新的本地小服务见 board/serve.py，它复用这里的 scan() 和 render()。
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import os
+import subprocess
+import sys
+import unicodedata
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+from urllib.parse import quote
+
+BOARD_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = BOARD_DIR / "config.json"            # 公开示例配置（进仓库）
+CONFIG_LOCAL_PATH = BOARD_DIR / "config.local.json"  # 本机真实配置（不进仓库，见 .gitignore）
+OUTPUT_PATH = BOARD_DIR / "看板.html"
+
+CARD_NAME = "状态.md"
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".next", ".turbo"}
+
+STAGES = ["总负责人", "产品经理", "设计师", "架构师", "工程师", "测试", "运维"]
+STATUSES = ["待开始", "进行中", "等你决定", "返工中", "已完成"]
+TIERS = ["小", "中", "大"]
+REQUIRED = ["项目", "任务", "档位", "当前环节", "状态", "返工次数", "等你决定", "更新时间"]
+TIME_FORMAT = "%Y-%m-%d %H:%M"
+STORAGE_KEY = "soloco-board"
+
+
+@dataclass
+class Card:
+    path: Path
+    fields: dict[str, str]
+    errors: list[str] = field(default_factory=list)
+    updated: datetime | None = None
+    rework: int = 0
+    source: str = ""  # config.json 里的项目名（这张卡从哪个项目目录读到的）
+
+    @property
+    def done(self) -> bool:
+        return self.fields.get("状态") == "已完成"
+
+
+def default_config_path() -> Path:
+    """没给 --config 时用的配置：有 config.local.json 就用它，否则用 config.json。"""
+    return CONFIG_LOCAL_PATH if CONFIG_LOCAL_PATH.is_file() else CONFIG_PATH
+
+
+def load_config(path: Path) -> dict:
+    if not path.exists():
+        sys.exit(f"找不到配置文件：{path}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def resolve(path_text: str, base: Path = BOARD_DIR) -> Path:
+    path = Path(os.path.expanduser(path_text))
+    return path if path.is_absolute() else (base / path).resolve()
+
+
+def find_cards(root: Path) -> list[Path]:
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for name in filenames:
+            if unicodedata.normalize("NFC", name) == CARD_NAME:
+                found.append(Path(dirpath) / name)
+    return sorted(found)
+
+
+def parse_front_matter(text: str) -> dict[str, str] | None:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    fields: dict[str, str] = {}
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return fields
+        line = line.replace("：", ":", 1)
+        if ":" in line:
+            key, value = line.split(":", 1)
+            fields[key.strip()] = value.strip()
+    return None
+
+
+def read_card(path: Path, source: str = "") -> Card:
+    text = path.read_text(encoding="utf-8")
+    if not text.strip():
+        return Card(path, {}, ["文件为空"], source=source)
+    fields = parse_front_matter(text)
+    if fields is None:
+        return Card(path, {}, ["开头缺少 --- 包住的字段区"], source=source)
+    card = Card(path, fields, source=source)
+    missing = [key for key in REQUIRED if not fields.get(key)]
+    if missing:
+        card.errors.append(f"缺少字段：{'、'.join(missing)}")
+    tier, stage, status = fields.get("档位"), fields.get("当前环节"), fields.get("状态")
+    if tier and tier not in TIERS:
+        card.errors.append(f"档位 写成了「{tier}」，应为 {' / '.join(TIERS)}")
+    if stage and stage not in STAGES:
+        card.errors.append(f"当前环节「{stage}」不是 {len(STAGES)} 个岗位之一")
+    if status and status not in STATUSES:
+        card.errors.append(f"状态 取值「{status}」不在可选范围内")
+    if fields.get("返工次数"):
+        try:
+            card.rework = int(fields["返工次数"])
+        except ValueError:
+            card.errors.append(f"返工次数 不是整数：「{fields['返工次数']}」")
+    if fields.get("更新时间"):
+        try:
+            card.updated = datetime.strptime(fields["更新时间"], TIME_FORMAT)
+        except ValueError:
+            card.errors.append(f"更新时间 格式不对：「{fields['更新时间']}」，应为 YYYY-MM-DD HH:MM")
+    return card
+
+
+def stuck_reasons(card: Card, now: datetime, stale_days: int) -> list[str]:
+    """卡住：未完成，且返工 ≥ 2 次或超过 stale_days 天未更新（天数按整天向下取整，正好 stale_days 天不算）。"""
+    if card.done:
+        return []
+    reasons = []
+    if card.rework >= 2:
+        reasons.append(f"已返工 {card.rework} 次")
+    if card.updated and (now - card.updated).days > stale_days:
+        reasons.append(f"{(now - card.updated).days} 天没更新")
+    return reasons
+
+
+def esc(value: object) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def file_href(path: Path) -> str:
+    # 与 JS 的 encodeURI 一致的保留字符
+    return "file://" + quote(str(path), safe="/:;,?@&=+$-_.!~*'()#")
+
+
+def initial(name: str, two: bool = False) -> str:
+    text = name.strip()
+    if not text:
+        return "?"
+    part = text[:2] if two else text[0]
+    first = part[0]
+    if first.isascii() and first.isalpha():
+        part = first.upper() + part[1:]
+    return part
+
+
+def project_initials(names: list[str]) -> dict[str, str]:
+    """项目方块里的字：默认取首字；首字相同的项目都改用前两个字（设计确认 Q3）。"""
+    groups: dict[str, list[str]] = {}
+    for name in names:
+        groups.setdefault(initial(name), []).append(name)
+    result = {}
+    for key, members in groups.items():
+        for name in members:
+            result[name] = initial(name, two=len(members) > 1)
+    return result
+
+
+# ---------------------------------------------------------------- 视图模型
+
+ROLE_INITIAL = {"总负责人": "总", "产品经理": "产", "设计师": "设", "架构师": "架", "工程师": "工", "测试": "测", "运维": "运"}
+TIER_SIZE = {"小": 1, "中": 2, "大": 3}
+STATUS_ICON = {
+    "待开始": ("#8e8e93", "0%", "dashed"),
+    "进行中": ("#007aff", "50%", "solid"),
+    "等你决定": ("#ff9500", "100%", "solid"),
+    "返工中": ("#ff3b30", "25%", "solid"),
+    "已完成": ("#28cd41", "100%", "solid"),
+}
+COLUMN_ORDER = {"返工中": 0, "进行中": 1, "待开始": 2}
+SEP = "1px solid #f2f2f5"
+PANEL_SHADOW = "0 0 0 .5px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)"
+
+
+@dataclass
+class Task:
+    card: Card
+    p: str
+    n: str
+    s: str
+    r: str
+    st: str
+    rw: int
+    ask: str
+    u: str
+    dt: datetime
+    mins: int
+    days: int
+    done: bool
+    reasons: list[str]
+    pi: str
+    href: str  # 卡片链接：静态模式是 file://，服务模式由 serve.py 给出
+
+    @property
+    def stuck(self) -> bool:
+        return bool(self.reasons)
+
+    @property
+    def reason(self) -> str:
+        return " · ".join(self.reasons)
+
+    @property
+    def is_wait(self) -> bool:
+        return not self.done and self.st == "等你决定"
+
+    @property
+    def path(self) -> str:
+        return str(self.card.path)
+
+    @property
+    def time_short(self) -> str:
+        return self.u[5:]
+
+    @property
+    def ago(self) -> str:
+        if self.days >= 1:
+            return f"{self.days} 天前"
+        if self.mins >= 60:
+            return f"{self.mins // 60} 小时前"
+        return f"{max(self.mins, 1)} 分钟前"
+
+
+def make_task(card: Card, now: datetime, stale_days: int, initials: dict[str, str],
+              link: Callable[[Path], str] = file_href) -> Task:
+    f = card.fields
+    dt = card.updated or now
+    mins = int((now - dt).total_seconds() // 60)
+    return Task(
+        card=card, p=f["项目"], n=f["任务"], s=f["档位"], r=f["当前环节"], st=f["状态"], rw=card.rework,
+        ask=f.get("等你决定", ""), u=f["更新时间"], dt=dt, mins=mins, days=mins // 1440, done=card.done,
+        reasons=stuck_reasons(card, now, stale_days), pi=initials.get(f["项目"], initial(f["项目"])),
+        href=link(card.path),
+    )
+
+
+# ---------------------------------------------------------------- HTML 片段
+# 结构和内联样式数值照抄 board/设计稿/Board.dc.html；随宽度变化的部分用 class + @media。
+
+SEG_TRACK = "display:inline-flex;padding:2px;border-radius:7px;background:rgba(118,118,128,.12);gap:2px;"
+SEG_BTN = "appearance:none;border:0;height:22px;border-radius:5px;font:inherit;font-size:12px;font-weight:500;"
+PROJ_SQ16 = "width:16px;height:16px;border-radius:4px;background:#e5e5ea;color:#3a3a3c;font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;"
+
+LOGO = (
+    '<span style="width:28px;height:28px;border-radius:7px;background:linear-gradient(#3a3a3c,#1d1d1f);display:flex;flex:none;box-shadow:0 1px 2px rgba(0,0,0,.2);">'
+    '<svg viewBox="0 0 100 100" width="28" height="28"><rect x="12" y="32" width="16" height="16" rx="3.5" fill="#ff9500"></rect>'
+    '<g fill="#ffffff" fill-opacity=".7"><rect x="32" y="32" width="16" height="16" rx="3.5"></rect><rect x="52" y="32" width="16" height="16" rx="3.5"></rect>'
+    '<rect x="72" y="32" width="16" height="16" rx="3.5"></rect><rect x="12" y="52" width="16" height="16" rx="3.5"></rect>'
+    '<rect x="32" y="52" width="16" height="16" rx="3.5"></rect><rect x="52" y="52" width="16" height="16" rx="3.5"></rect>'
+    '<rect x="72" y="52" width="16" height="16" rx="3.5"></rect></g></svg></span>'
+)
+
+# 标签页图标：和上面 LOGO 同色同形（深灰渐变圆角底 + 1 橙 7 白方块），内联 SVG 的 data URI，不引用外部文件。
+# 圆角按 7/28 换算到 100 单位；不画阴影（16px 图标里看不见）。
+FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a3c"/><stop offset="1" stop-color="#1d1d1f"/></linearGradient></defs>'
+    '<rect width="100" height="100" rx="25" fill="url(#g)"/>'
+    '<rect x="12" y="32" width="16" height="16" rx="3.5" fill="#ff9500"/>'
+    '<g fill="#ffffff" fill-opacity=".7"><rect x="32" y="32" width="16" height="16" rx="3.5"/><rect x="52" y="32" width="16" height="16" rx="3.5"/>'
+    '<rect x="72" y="32" width="16" height="16" rx="3.5"/><rect x="12" y="52" width="16" height="16" rx="3.5"/>'
+    '<rect x="32" y="52" width="16" height="16" rx="3.5"/><rect x="52" y="52" width="16" height="16" rx="3.5"/>'
+    '<rect x="72" y="52" width="16" height="16" rx="3.5"/></g></svg>'
+)
+FAVICON_LINK = f'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{quote(FAVICON_SVG, safe="")}">'
+
+
+def pi_cls(pi: str) -> str:
+    return ' class="pi2"' if len(pi) > 1 else ""
+
+
+def proj_badge16(t: Task) -> str:
+    return (
+        f'<span title="{esc(t.p)}" style="display:inline-flex;align-items:center;gap:6px;max-width:140px;min-width:0;">'
+        f'<span{pi_cls(t.pi)} style="{PROJ_SQ16}">{esc(t.pi)}</span>'
+        f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(t.p)}</span></span>'
+    )
+
+
+def role_badge(t: Task) -> str:
+    return (
+        '<span style="display:inline-flex;align-items:center;gap:5px;width:84px;flex:none;">'
+        '<span style="width:16px;height:16px;border-radius:50%;background:#ffffff;box-shadow:0 0 0 .5px rgba(0,0,0,.2);color:#3a3a3c;font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;">'
+        f'{esc(ROLE_INITIAL[t.r])}</span>{esc(t.r)}</span>'
+    )
+
+
+def row_meta(t: Task) -> str:
+    return (
+        '<span class="r-meta" style="display:flex;align-items:center;gap:10px;font-size:12px;color:#6e6e73;min-width:0;">'
+        f'{proj_badge16(t)}{role_badge(t)}'
+        f'<span style="width:76px;flex:none;text-align:right;font-variant-numeric:tabular-nums;">{esc(t.time_short)}</span></span>'
+    )
+
+
+def ring(t: Task, size: int) -> str:
+    color, fill, dash = STATUS_ICON[t.st]
+    if size == 16:
+        outer = f"width:16px;height:16px;border-radius:50%;border:1.5px {dash} {color};box-sizing:border-box;padding:2px;"
+    else:
+        outer = f"width:12px;height:12px;border-radius:50%;border:1.5px {dash} {color};box-sizing:border-box;padding:1.5px;flex:none;"
+    return (
+        f'<span style="{outer}"><span style="display:block;width:100%;height:100%;border-radius:50%;'
+        f'background:conic-gradient({color} {fill}, transparent 0);"></span></span>'
+    )
+
+
+def wait_row(t: Task, i: int) -> str:
+    also = ""
+    if t.stuck:
+        also = (
+            '<span style="flex:none;font-size:11px;line-height:18px;padding:0 6px;border-radius:9px;background:#fff0ef;color:#d70015;">'
+            f'也卡住：<span>{esc(t.reason)}</span></span>'
+        )
+    return (
+        f'<a class="hv-row r-wrow" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;column-gap:10px;row-gap:6px;align-items:center;padding:10px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:#1d1d1f;">'
+        '<span style="width:16px;height:16px;border-radius:50%;border:1.5px solid #ff9500;box-sizing:border-box;padding:2px;"><span style="display:block;width:100%;height:100%;border-radius:50%;background:#ff9500;"></span></span>'
+        '<span style="display:flex;align-items:center;gap:8px;min-width:0;">'
+        f'<span title="{esc(t.n)}" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(t.n)}</span>{also}</span>'
+        f'{row_meta(t)}'
+        f'<span style="grid-column:2 / -1;font-size:13px;color:#5c3200;background:#fff5e6;border-radius:6px;padding:7px 10px;text-wrap:pretty;">{esc(t.ask)}</span>'
+        '</a>'
+    )
+
+
+def stuck_row(t: Task, i: int) -> str:
+    return (
+        f'<a class="hv-row r-srow" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;column-gap:10px;row-gap:4px;align-items:center;padding:10px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:#1d1d1f;">'
+        f'{ring(t, 16)}'
+        f'<span title="{esc(t.n)}" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(t.n)}</span>'
+        f'<span class="r-mcol" style="font-size:12px;font-weight:600;color:#d70015;white-space:nowrap;">{esc(t.reason)}</span>'
+        f'{row_meta(t)}'
+        '</a>'
+    )
+
+
+def section_head(icon: str, title: str, title_color: str, num: object, num_color: str, note: str, tail: str = "") -> str:
+    color = f"color:{title_color};" if title_color else ""
+    return (
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 4px;">'
+        f'{icon}<span style="font-size:15px;font-weight:600;{color}">{esc(title)}</span>'
+        f'<span style="font-size:15px;font-weight:600;color:{num_color};font-variant-numeric:tabular-nums;">{esc(num)}</span>'
+        f'<span style="font-size:12px;color:#6e6e73;">{note}</span>{tail}</div>'
+    )
+
+
+def board_card(t: Task, extra_cls: str = "") -> str:
+    on, off = "#3a3a3c", "#d1d1d6"
+    z = TIER_SIZE[t.s]
+    b2, b3 = (on if z >= 2 else off), (on if z >= 3 else off)
+    rework = f"返工 {t.rw}" if t.rw > 0 else ""
+    cls = f"hv-card{(' ' + extra_cls) if extra_cls else ''}"
+    return (
+        f'<a class="{cls}" href="{esc(t.href)}" title="{esc(t.path)}" style="display:flex;flex-direction:column;gap:6px;background:#ffffff;border-radius:8px;padding:8px 10px;text-decoration:none;color:#1d1d1f;box-shadow:0 0 0 .5px rgba(0,0,0,.10),0 1px 2px rgba(0,0,0,.06);min-width:0;">'
+        '<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:#6e6e73;min-width:0;">'
+        f'<span{pi_cls(t.pi)} style="width:14px;height:14px;border-radius:4px;background:#e5e5ea;color:#3a3a3c;font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(t.pi)}</span>'
+        f'<span title="{esc(t.p)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">{esc(t.p)}</span>'
+        f'<span title="{esc(t.s)}档" style="flex:none;display:flex;align-items:flex-end;gap:1.5px;height:10px;">'
+        f'<span style="width:3px;height:4px;border-radius:1px;background:{on};"></span>'
+        f'<span style="width:3px;height:7px;border-radius:1px;background:{b2};"></span>'
+        f'<span style="width:3px;height:10px;border-radius:1px;background:{b3};"></span></span></div>'
+        f'<div title="{esc(t.n)}" style="font-size:13px;line-height:1.4;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">{esc(t.n)}</div>'
+        '<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:#6e6e73;min-width:0;">'
+        f'{ring(t, 12)}<span style="white-space:nowrap;">{esc(t.st)}</span>'
+        f'<span style="font-weight:600;color:#d70015;white-space:nowrap;">{esc(rework)}</span><span style="flex:1;"></span>'
+        f'<span title="{esc(t.u)}" style="color:#8e8e93;font-variant-numeric:tabular-nums;white-space:nowrap;">{esc(t.ago)}</span></div>'
+        '</a>'
+    )
+
+
+@dataclass
+class Column:
+    role: str
+    count: int
+    refs: list[dict]
+    reg: list[Task]
+    is_max: bool
+    waits: int
+    stuck_n: int
+    max_n: int
+
+
+def build_columns(tasks: list[Task], ids: dict[str, str]) -> list[Column]:
+    per = []
+    for role in STAGES:
+        own = [t for t in tasks if t.r == role and not t.is_wait]
+        waits = [t for t in tasks if t.is_wait] if role == "总负责人" else []
+        per.append((role, own, waits, len(own) + len(waits)))
+    max_n = max([0] + [p[3] for p in per])
+    cols = []
+    for role, own, waits, count in per:
+        stuck_own = [t for t in own if t.stuck]
+        refs = [
+            {"n": t.n, "anchor": ids["wait"], "tag": "等你决定", "dot": "#ff9500", "tc": "#c45a00", "side": "等你决定" if t.r == role else t.r}
+            for t in waits
+        ] + [
+            {"n": t.n, "anchor": ids["stuck"], "tag": "卡住", "dot": "#ff3b30", "tc": "#d70015", "side": "卡住 ↑"}
+            for t in stuck_own
+        ]
+        reg = sorted((t for t in own if not t.stuck), key=lambda t: (COLUMN_ORDER.get(t.st, 9), -t.dt.timestamp()))
+        cols.append(Column(role, count, refs, reg, max_n >= 2 and count == max_n, len(waits), len(stuck_own), max_n))
+    return cols
+
+
+def col_head_parts(c: Column) -> dict[str, str]:
+    av_bg = "#1d1d1f" if c.is_max else "#ffffff"
+    av_fg = "#ffffff" if c.is_max else ("#3a3a3c" if c.count else "#aeaeb2")
+    name_fg = "#1d1d1f" if c.count else "#aeaeb2"
+    num_fg = ("#1d1d1f" if c.is_max else "#6e6e73") if c.count else "#c7c7cc"
+    num_w = "700" if c.is_max else "400"
+
+    def pc(n: int) -> str:
+        if not c.max_n:
+            return "0%"
+        v = n / c.max_n * 100  # 与 JS 的数字转字符串一致
+        return f"{int(v) if v == int(v) else repr(v)}%"
+
+    avatar = (
+        f'<span style="width:20px;height:20px;border-radius:50%;background:{av_bg};color:{av_fg};box-shadow:0 0 0 .5px rgba(0,0,0,.15);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(ROLE_INITIAL[c.role])}</span>'
+    )
+    num = f'<span style="color:{num_fg};font-variant-numeric:tabular-nums;font-weight:{num_w};">{c.count}</span>'
+    bar_inner = (
+        f'<span style="width:{pc(c.waits)};background:#ff9500;"></span>'
+        f'<span style="width:{pc(c.stuck_n)};background:#ff3b30;"></span>'
+        f'<span style="width:{pc(c.count - c.waits - c.stuck_n)};background:#636366;"></span>'
+    )
+    note = f'<span style="font-size:11px;color:#c45a00;"><span>含等你决定 {c.waits}（停在各环节）</span></span>' if c.waits else ""
+    return {"avatar": avatar, "name_fg": name_fg, "num": num, "bar": bar_inner, "note": note}
+
+
+def more_button(n: int, style: str, cls: str = "") -> str:
+    return (
+        f'<button type="button" class="tb{(" " + cls) if cls else ""}" data-act="more" style="{style}">'
+        f'<span class="lb-more">还有 {n} 张 ›</span><span class="lb-less">收起</span></button>'
+    )
+
+
+def cols_board(cols: list[Column], min_h: str) -> str:
+    out = ['<div class="only-l" style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:start;">']
+    for c in cols:
+        h = col_head_parts(c)
+        badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:#ffffff;background:#1d1d1f;border-radius:8px;padding:0 6px;white-space:nowrap;">最多</span>' if c.is_max else ""
+        out.append(
+            f'<div class="fold" style="background:#ebebef;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:6px;min-width:0;min-height:{min_h};box-sizing:border-box;">'
+            '<div style="padding:5px 5px 3px;display:flex;flex-direction:column;gap:6px;">'
+            f'<div style="display:flex;align-items:center;gap:6px;">{h["avatar"]}'
+            f'<span style="font-weight:600;color:{h["name_fg"]};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">{esc(c.role)}</span>'
+            f'{h["num"]}<span style="flex:1;"></span>{badge}</div>'
+            f'<div style="height:3px;border-radius:2px;background:#d8d8dd;display:flex;overflow:hidden;">{h["bar"]}</div>{h["note"]}</div>'
+        )
+        for r in c.refs:
+            out.append(
+                f'<a class="hv-ref" href="#{esc(r["anchor"])}" title="{esc(r["n"])}（{esc(r["tag"])}，见上方）" style="display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px dashed #c7c7cc;border-radius:6px;font-size:12px;color:#3a3a3c;text-decoration:none;min-width:0;">'
+                f'<span style="width:6px;height:6px;border-radius:50%;flex:none;background:{r["dot"]};"></span>'
+                f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">{esc(r["n"])}</span>'
+                f'<span style="flex:none;font-size:11px;color:{r["tc"]};white-space:nowrap;">{esc(r["side"])}</span></a>'
+            )
+        for i, t in enumerate(c.reg):
+            out.append(board_card(t, "f6" if i >= 6 else ""))
+        if c.count == 0:
+            out.append('<div style="font-size:12px;color:#aeaeb2;padding:2px 5px 4px;">无</div>')
+        if len(c.reg) > 6:
+            out.append(more_button(len(c.reg) - 6, "appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font:inherit;font-size:12px;font-weight:500;color:#007aff;cursor:pointer;text-align:left;"))
+        out.append("</div>")
+    out.append("</div>")
+    return "".join(out)
+
+
+def lanes_board(cols: list[Column]) -> str:
+    out = ['<div class="only-ml" style="display:flex;flex-direction:column;gap:6px;">']
+    btn = "align-self:flex-start;appearance:none;border:0;background:transparent;border-radius:6px;padding:4px 6px;font:inherit;font-size:12px;font-weight:500;color:#007aff;cursor:pointer;"
+    for c in cols:
+        h = col_head_parts(c)
+        badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:#ffffff;background:#1d1d1f;border-radius:8px;padding:0 6px;">最多</span>' if c.is_max else ""
+        out.append(
+            '<div class="fold r-lane" style="display:grid;gap:10px 12px;background:#ebebef;border-radius:10px;padding:10px;align-items:start;">'
+            '<div style="display:flex;flex-direction:column;gap:6px;padding:2px 2px 0;">'
+            f'<div style="display:flex;align-items:center;gap:6px;">{h["avatar"]}<span style="font-weight:600;color:{h["name_fg"]};">{esc(c.role)}</span>{h["num"]}{badge}</div>'
+            f'<div style="height:3px;border-radius:2px;background:#d8d8dd;display:flex;overflow:hidden;max-width:200px;">{h["bar"]}</div>{h["note"]}</div>'
+            '<div style="display:flex;flex-direction:column;gap:8px;min-width:0;">'
+        )
+        if c.refs:
+            out.append('<div style="display:flex;flex-wrap:wrap;gap:6px;">')
+            for r in c.refs:
+                out.append(
+                    f'<a class="hv-ref" href="#{esc(r["anchor"])}" title="{esc(r["n"])}（{esc(r["tag"])}，见上方）" style="display:flex;align-items:center;gap:6px;max-width:260px;padding:3px 8px;border:1px dashed #c7c7cc;border-radius:6px;font-size:12px;color:#3a3a3c;text-decoration:none;">'
+                    f'<span style="width:6px;height:6px;border-radius:50%;flex:none;background:{r["dot"]};"></span>'
+                    f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(r["n"])}</span>'
+                    f'<span style="flex:none;font-size:11px;color:{r["tc"]};">{esc(r["side"])}</span></a>'
+                )
+            out.append("</div>")
+        if c.reg:
+            out.append('<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;">')
+            for i, t in enumerate(c.reg):
+                cls = " ".join(x for x in ("f6" if i >= 6 else "", "f8" if i >= 8 else "") if x)
+                out.append(board_card(t, cls))
+            out.append("</div>")
+        if c.count == 0:
+            out.append('<div style="font-size:12px;color:#aeaeb2;padding-top:2px;">无</div>')
+        if len(c.reg) > 6:
+            out.append(more_button(len(c.reg) - 6, btn, "only-s"))
+        if len(c.reg) > 8:
+            out.append(more_button(len(c.reg) - 8, btn, "only-m"))
+        out.append("</div></div>")
+    out.append("</div>")
+    return "".join(out)
+
+
+def one_board(tasks: list[Task], ids: dict[str, str], min_h: str, title: str = "", pi: str = "", sub: str = "", first: bool = True) -> str:
+    cols = build_columns(tasks, ids)
+    head = ""
+    if title:
+        head = (
+            f'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 4px 0;border-top:{"0" if first else "1px solid #dcdce1"};">'
+            f'<span{pi_cls(pi)} style="width:20px;height:20px;border-radius:5px;background:#e5e5ea;color:#3a3a3c;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(pi)}</span>'
+            f'<span title="{esc(title)}" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:480px;">{esc(title)}</span>'
+            f'<span style="font-size:12px;color:#6e6e73;">{esc(sub)}</span></div>'
+        )
+    return f'<div style="display:flex;flex-direction:column;gap:10px;">{head}{cols_board(cols, min_h)}{lanes_board(cols)}</div>'
+
+
+def stat_cell(label: str, n: int, href: str, kind: str) -> str:
+    if kind == "wait" and n:
+        bg, sh, dot, lc, fg = "#fff5e6", "0 0 0 1px #ffd8a8", "#ff9500", "#a14a00", "#c45a00"
+    elif kind == "stuck" and n:
+        bg, sh, dot, lc, fg = "#fff0ef", "0 0 0 1px #ffc9c5", "#ff3b30", "#b0000f", "#d70015"
+    elif kind in ("wait", "stuck"):
+        bg, sh, dot, lc, fg = "#ffffff", PANEL_SHADOW, "#d1d1d6", "#6e6e73", "#c7c7cc"
+    else:
+        dot = "#007aff" if kind == "open" else "#28cd41"
+        bg, sh, lc, fg = "#ffffff", PANEL_SHADOW, "#6e6e73", ("#1d1d1f" if n else "#c7c7cc")
+    return (
+        f'<a class="hv-stat" href="{esc(href)}" style="display:flex;flex-direction:column;gap:6px;padding:12px 16px;border-radius:12px;background:{bg};box-shadow:{sh};text-decoration:none;min-width:0;">'
+        f'<span style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:{lc};"><span style="width:8px;height:8px;border-radius:50%;background:{dot};"></span>{esc(label)}</span>'
+        f'<span style="font-size:28px;line-height:1.1;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:{fg};">{n}</span></a>'
+    )
+
+
+@dataclass
+class Problem:
+    path: Path
+    msg: str
+    project: str  # 归属的项目名（用于项目筛选），空 = 只在“全部”下显示
+    href: str = ""
+
+
+@dataclass
+class Missing:
+    name: str
+    path: str
+
+
+def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: list[str], initials: dict[str, str],
+                   problems: list[Problem], missing: list[Missing], config_names: list[str], now: datetime) -> tuple[str, str]:
+    """渲染一个项目筛选值（sel=None 表示全部）下的整页内容；返回 (main HTML, 筛选栏里的问题链接)。"""
+    ids = {k: f"{key}-{k}" for k in ("wait", "stuck", "done", "err")}
+    tasks = all_tasks if sel is None else [t for t in all_tasks if t.p == sel]
+    open_ = [t for t in tasks if not t.done]
+    waiting = sorted((t for t in open_ if t.is_wait), key=lambda t: t.dt)
+    stuck = sorted((t for t in open_ if t.stuck and not t.is_wait), key=lambda t: -(t.rw * 2 + t.days))
+    done_all = sorted((t for t in tasks if t.done), key=lambda t: t.dt, reverse=True)
+    errs = problems if sel is None else [e for e in problems if e.project == sel]
+    problem_n = len(errs) + len(missing)
+    is_empty = not all_tasks
+    W, Sn = len(waiting), len(stuck)
+    out = [f'<main class="pv r-main" data-p="{key}" style="display:flex;flex-direction:column;gap:24px;">']
+
+    out.append('<div class="r-stats" style="display:grid;gap:12px;">')
+    out.append(stat_cell("等你决定", W, "#" + ids["wait"], "wait"))
+    out.append(stat_cell("卡住", Sn, "#" + ids["stuck"], "stuck"))
+    out.append(stat_cell("未完成", len(open_), "#", "open"))
+    out.append(stat_cell("已完成", len(done_all), "#" + ids["done"], "done"))
+    out.append("</div>")
+
+    if is_empty:
+        out.append(
+            f'<div style="background:#ffffff;border-radius:12px;box-shadow:{PANEL_SHADOW};padding:56px 24px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;">'
+            '<span style="width:36px;height:36px;border-radius:50%;border:2px dashed #c7c7cc;"></span>'
+            '<div style="font-size:15px;font-weight:600;margin-top:8px;">还没有读到任何任务</div>'
+            f'<div style="font-size:12px;color:#6e6e73;max-width:420px;text-wrap:pretty;">在 {esc("、".join(config_names))} 的任务文件夹里放入 状态.md，然后重新运行脚本。</div></div>'
+        )
+    elif not (W + Sn):
+        out.append(
+            f'<div style="background:#ffffff;border-radius:10px;box-shadow:{PANEL_SHADOW};padding:12px 14px;display:flex;align-items:center;gap:10px;color:#3a3a3c;">'
+            '<span style="width:16px;height:16px;border-radius:50%;background:#28cd41;color:#ffffff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">✓</span>没有等你拍板或卡住的任务。</div>'
+        )
+    if W + Sn:
+        panel = f'<div style="background:#ffffff;border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">'
+        out.append('<div class="r-attn" style="display:grid;gap:20px;align-items:start;">')
+        out.append(f'<section id="{ids["wait"]}" style="display:flex;flex-direction:column;gap:8px;min-width:0;">')
+        out.append(section_head(
+            '<span style="width:16px;height:16px;border-radius:50%;background:#ff9500;color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">!</span>',
+            "等你决定", "#a14a00", W, "#c45a00", "停在你这里，拍板后才能往下走"))
+        out.append(panel)
+        if not W:
+            out.append('<div style="padding:11px 14px;color:#aeaeb2;">没有等你拍板的事。</div>')
+        out.extend(wait_row(t, i) for i, t in enumerate(waiting))
+        out.append("</div></section>")
+        out.append(f'<section id="{ids["stuck"]}" style="display:flex;flex-direction:column;gap:8px;min-width:0;">')
+        out.append(section_head(
+            '<span style="width:16px;height:16px;border-radius:4px;background:#ff3b30;color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">!</span>',
+            "卡住", "#b0000f", Sn, "#d70015", "返工太多或太久没动"))
+        out.append(panel)
+        if not Sn:
+            out.append('<div style="padding:11px 14px;color:#aeaeb2;">没有卡住的任务。</div>')
+        out.extend(stuck_row(t, i) for i, t in enumerate(stuck))
+        out.append("</div></section></div>")
+
+    if not is_empty:
+        # 按环节
+        legend = (
+            '<span style="display:flex;gap:12px;font-size:11px;color:#6e6e73;">'
+            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:#ff9500;"></span>等你决定</span>'
+            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:#ff3b30;"></span>卡住</span>'
+            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:#636366;"></span>其他</span></span>'
+        )
+        out.append('<section style="display:flex;flex-direction:column;gap:12px;">')
+        out.append(
+            '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:0 4px;"><span style="font-size:15px;font-weight:600;">按环节</span>'
+            '<span class="v-mixed" style="font-size:12px;color:#6e6e73;">列头数字 = 该员工手上的未完成任务；等你决定计入总负责人</span>'
+            '<span class="v-project" style="font-size:12px;color:#6e6e73;">每个项目一块看板，列头数字 = 该员工手上的未完成任务</span>'
+            f'<span style="flex:1;"></span>{legend}</div>'
+        )
+        if not open_:
+            out.append('<div style="background:#ebebef;border-radius:10px;padding:14px;color:#6e6e73;">当前没有未完成的任务，7 位员工手上都是空的。</div>')
+        else:
+            out.append(f'<div class="v-mixed" style="display:contents;">{one_board(open_, ids, "120px")}</div>')
+            boards = []
+            names = [p for p in projects if (sel is None or p == sel) and any(t.p == p for t in open_)]
+            for i, name in enumerate(names):
+                lst = [t for t in open_ if t.p == name]
+                w = sum(t.is_wait for t in lst)
+                s = sum(t.stuck and not t.is_wait for t in lst)
+                sub = f"未完成 {len(lst)}" + (f" · 等你决定 {w}" if w else "") + (f" · 卡住 {s}" if s else "")
+                boards.append(one_board(lst, ids, "64px", name, initials.get(name, initial(name)), sub, i == 0))
+            out.append(f'<div class="v-project" style="display:contents;">{"".join(boards)}</div>')
+        out.append("</section>")
+
+        # 已完成
+        today = now.strftime("%Y-%m-%d")
+        ranges = {
+            "10": done_all[:10],
+            "7d": [t for t in done_all if t.days < 7],
+            "today": [t for t in done_all if t.u[:10] == today],
+        }
+        notes = {
+            "10": f"显示最近 10 条，共 {len(done_all)} 条" if len(done_all) > 10 else "按完成时间倒序",
+            "7d": f"最近 7 天 {len(ranges['7d'])} 条",
+            "today": f"今天 {len(ranges['today'])} 条",
+        }
+        empty_text = {"10": "还没有已完成的任务。", "7d": "最近 7 天没有完成的任务。", "today": "今天还没有完成的任务。"}
+        seg = "".join(
+            f'<button type="button" class="seg" data-set="range" data-k="{k}" style="{SEG_BTN}padding:0 10px;cursor:pointer;">{label}</button>'
+            for k, label in (("10", "最近 10 条"), ("7d", "最近 7 天"), ("today", "今天"))
+        )
+        note_html = "".join(f'<span class="rg" data-r="{k}">{esc(v)}</span>' for k, v in notes.items())
+        out.append(f'<section id="{ids["done"]}" style="display:flex;flex-direction:column;gap:8px;">')
+        out.append(section_head(
+            '<span style="width:16px;height:16px;border-radius:50%;background:#28cd41;color:#ffffff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;">✓</span>',
+            "已完成", "", len(done_all), "#6e6e73", note_html,
+            f'<span style="flex:1;"></span><div style="{SEG_TRACK}">{seg}</div>'))
+        out.append(f'<div style="background:#ffffff;border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">')
+        for k, items in ranges.items():
+            out.append(f'<div class="rg" data-r="{k}" style="display:contents;">')
+            if not items:
+                out.append(f'<div style="padding:11px 14px;color:#aeaeb2;">{empty_text[k]}</div>')
+            for i, t in enumerate(items):
+                out.append(
+                    f'<a class="hv-row r-done" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;gap:12px;align-items:center;padding:8px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:#6e6e73;font-size:12px;">'
+                    '<span style="display:flex;align-items:center;gap:8px;min-width:0;"><span style="width:14px;height:14px;border-radius:50%;background:#28cd41;color:#ffffff;font-size:8px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">✓</span>'
+                    f'<span title="{esc(t.n)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1d1d1f;font-size:13px;">{esc(t.n)}</span></span>'
+                    f'<span title="{esc(t.p)}" style="display:flex;align-items:center;gap:6px;min-width:0;"><span{pi_cls(t.pi)} style="{PROJ_SQ16}">{esc(t.pi)}</span>'
+                    f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(t.p)}</span></span>'
+                    f'<span><span>{esc(t.s)}</span>档</span><span>{esc(f"返工 {t.rw} 次" if t.rw > 0 else "—")}</span>'
+                    f'<span style="font-variant-numeric:tabular-nums;text-align:right;">{esc(t.time_short)}</span></a>'
+                )
+            out.append("</div>")
+        out.append("</div></section>")
+
+    if problem_n:
+        out.append(f'<section id="{ids["err"]}" style="display:flex;flex-direction:column;gap:8px;">')
+        out.append(section_head(
+            '<span style="width:16px;height:16px;border-radius:4px;background:#ff3b30;color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;">!</span>',
+            "格式有误", "", problem_n, "#d70015", "这些没有上看板，改好后重新运行脚本"))
+        out.append(f'<div class="fold" style="background:#ffffff;border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">')
+        for m in missing:
+            out.append(
+                '<div class="r-err" style="display:grid;gap:4px 16px;padding:8px 14px;border-bottom:1px solid #f2f2f5;font-size:12px;align-items:baseline;background:#fff0ef;">'
+                '<span style="display:flex;gap:8px;align-items:baseline;min-width:0;"><span style="flex:none;font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:#ff3b30;color:#ffffff;font-weight:500;">找不到路径</span>'
+                f'<span title="{esc(m.path)}" style="font-family:ui-monospace,\'SF Mono\',Menlo,monospace;color:#3a3a3c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(m.path)}</span></span>'
+                f'<span style="color:#d70015;">项目「<span>{esc(m.name)}</span>」的目录不存在，检查脚本里配置的路径</span></div>'
+            )
+        for i, e in enumerate(errs):
+            short = "…/" + "/".join(e.path.parts[-3:])
+            out.append(
+                f'<a class="hv-row r-err{" f5" if i >= 5 else ""}" href="{esc(e.href)}" title="{esc(e.path)}" style="display:grid;gap:4px 16px;padding:8px 14px;border-top:{SEP if i else "0"};font-size:12px;text-decoration:none;align-items:baseline;">'
+                f'<span style="font-family:ui-monospace,\'SF Mono\',Menlo,monospace;color:#3a3a3c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(short)}</span>'
+                f'<span style="color:#d70015;text-wrap:pretty;">{esc(e.msg)}</span></a>'
+            )
+        if len(errs) > 5:
+            out.append(
+                '<button type="button" class="tb tb-row" data-act="more" style="display:block;width:100%;appearance:none;border:0;border-top:1px solid #f2f2f5;background:transparent;padding:8px 14px;font:inherit;font-size:12px;font-weight:500;color:#007aff;cursor:pointer;text-align:left;">'
+                f'<span class="lb-more">还有 {len(errs) - 5} 条 ›</span><span class="lb-less">收起</span></button>'
+            )
+        out.append("</div></section>")
+
+    out.append("</main>")
+    link = ""
+    if problem_n:
+        link = f'<a class="pv lk" data-p="{key}" href="#{ids["err"]}" style="color:#d70015;text-decoration:none;font-weight:500;"><span>{problem_n} 处格式有误或读取失败</span> ›</a>'
+    return "".join(out), link
+
+
+def project_list(config: dict, good: list[Card], missing_names: set[str]) -> list[str]:
+    """项目筛选里的项目：按 config.json 的顺序；目录里读到状态卡就用卡上的「项目」，一张都没有就用配置里的项目名。"""
+    names: list[str] = []
+    for project in config.get("projects", []):
+        cfg_name = project.get("name", project.get("path", ""))
+        if cfg_name in missing_names:
+            continue
+        values = [c.fields["项目"] for c in good if c.source == cfg_name]
+        if not values:
+            values = [cfg_name]
+        elif cfg_name in values:
+            values = [cfg_name] + values
+        for v in values:
+            if v not in names:
+                names.append(v)
+    for c in good:
+        if c.fields["项目"] not in names:
+            names.append(c.fields["项目"])
+    return names
+
+
+def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, missing: list[Missing], *,
+           link: Callable[[Path], str] = file_href, stamp: str | None = None, extra_script: str = "") -> str:
+    """生成整页 HTML。默认参数就是静态模式（输出与 B01 逐字节一致）。
+
+    服务模式（serve.py）传入：link = 状态卡链接，stamp = 顶部那行小字，extra_script = 追加在页尾的脚本。
+    """
+    if stamp is None:
+        stamp = f"生成于 {now.strftime(TIME_FORMAT)} · 只读 · 重新运行脚本刷新"
+    stale_days = int(config.get("stale_days", 3))
+    config_names = [p.get("name", p.get("path", "")) for p in config.get("projects", [])]
+    projects = project_list(config, cards, {m.name for m in missing})
+    initials = project_initials(projects)
+    tasks = [make_task(c, now, stale_days, initials, link) for c in cards]
+    problems = []
+    for c in bad:
+        owner = c.fields.get("项目") or ""
+        if owner not in projects:
+            owner = c.source if c.source in projects else ""
+        problems.append(Problem(c.path, "；".join(c.errors), owner, link(c.path)))
+
+    keys = {"全部": "p0"}
+    for i, name in enumerate(projects, 1):
+        keys[name] = f"p{i}"
+    mains, links = [], []
+    for name, key in keys.items():
+        main, link = render_variant(key, None if key == "p0" else name, tasks, projects, initials, problems, missing, config_names, now)
+        mains.append(main)
+        links.append(link)
+
+    # 筛选栏
+    seg_proj = []
+    open_all = [t for t in tasks if not t.done]
+    for name, key in keys.items():
+        count = len(open_all) if key == "p0" else sum(t.p == name for t in open_all)
+        seg_proj.append(
+            f'<button type="button" class="seg" data-set="project" data-k="{key}" title="{esc(name)}" style="{SEG_BTN}padding:0 10px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;max-width:200px;">'
+            f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(name)}</span>'
+            f'<span style="flex:none;color:#8e8e93;font-variant-numeric:tabular-nums;font-weight:400;">{count}</span></button>'
+        )
+    for m in missing:
+        seg_proj.append(
+            f'<button type="button" class="seg" disabled title="找不到路径：{esc(m.path)}" style="{SEG_BTN}padding:0 10px;cursor:not-allowed;color:#d70015;display:inline-flex;align-items:center;gap:6px;max-width:200px;">'
+            f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(m.name)}</span>'
+            '<span style="flex:none;color:#d70015;font-variant-numeric:tabular-nums;font-weight:400;">⚠</span></button>'
+        )
+    seg_view = "".join(
+        f'<button type="button" class="seg" data-set="view" data-k="{k}" style="{SEG_BTN}padding:0 12px;cursor:pointer;">{label}</button>'
+        for k, label in (("mixed", "混排"), ("project", "按项目"))
+    )
+    header = (
+        '<header style="background:rgba(246,246,248,.94);border-bottom:1px solid #dcdce1;">'
+        f'<div class="r-h1" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-height:52px;box-sizing:border-box;">{LOGO}'
+        '<div style="display:flex;flex-direction:column;min-width:0;"><span style="font-size:15px;line-height:1.2;"><span style="font-weight:700;">SoloCo</span> <span style="font-weight:500;color:#3a3a3c;">看板</span></span>'
+        f'<span style="font-size:11px;color:#6e6e73;font-variant-numeric:tabular-nums;">{esc(stamp)}</span></div>'
+        '<span style="flex:1;"></span>'
+        f'<div style="display:flex;align-items:center;gap:8px;"><span style="font-size:12px;color:#6e6e73;">视图</span><div style="{SEG_TRACK}">{seg_view}</div></div></div>'
+        '<div class="r-h2" style="display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;">'
+        '<div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;"><span style="font-size:12px;color:#6e6e73;">项目</span>'
+        f'<div style="display:inline-flex;flex-wrap:wrap;padding:2px;border-radius:7px;background:rgba(118,118,128,.12);gap:2px;max-width:100%;">{"".join(seg_proj)}</div></div>'
+        '<span style="flex:1;"></span>'
+        f'<div style="font-size:11px;color:#6e6e73;display:flex;gap:8px;flex-wrap:wrap;"><span>卡住 = 未完成，且返工 ≥ 2 次或超过 {stale_days} 天没更新</span>{"".join(links)}</div>'
+        '</div></header>'
+    )
+
+    pv_rules = "".join(f'body[data-project="{k}"] .pv:not([data-p="{k}"])' + "{display:none!important}" for k in keys.values())
+    sel_rules = ",".join(
+        [f'body[data-view="{v}"] .seg[data-set="view"][data-k="{v}"]' for v in ("mixed", "project")]
+        + [f'body[data-project="{k}"] .seg[data-set="project"][data-k="{k}"]' for k in keys.values()]
+        + [f'body[data-range="{r}"] .seg[data-set="range"][data-k="{r}"]' for r in ("10", "7d", "today")]
+    )
+    css = CSS + pv_rules + sel_rules + "{background:#ffffff;color:#1d1d1f;box-shadow:0 1px 2px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.06)}"
+    name_map = json.dumps({name: key for name, key in keys.items()}, ensure_ascii=True)
+    name_map = name_map.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    script = SCRIPT.replace("__MAP__", name_map).replace("__KEY__", STORAGE_KEY)
+
+    return (
+        '<!DOCTYPE html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<title>SoloCo 看板</title>{FAVICON_LINK}<style>{css}</style></head>'
+        '<body data-view="mixed" data-project="p0" data-range="10">'
+        f'<script>{script}</script>'
+        "<div style=\"width:100%;background:#f5f5f7;color:#1d1d1f;font:13px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Helvetica Neue',sans-serif;-webkit-font-smoothing:antialiased;\">"
+        f'{header}{"".join(mains)}</div>{f"<script>{extra_script}</script>" if extra_script else ""}</body></html>\n'
+    )
+
+
+# 断点与设计说明 2.3 一致：S < 900 ≤ M < 1180 ≤ L < 1600 ≤ XL；这里先写 S 的值，再按宽度覆盖。
+CSS = """
+html{background:#f5f5f7}body{margin:0}
+.r-h1{padding:8px 16px}.r-h2{padding:0 16px 10px}.r-main{padding:20px 16px 32px}
+.r-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.r-attn{grid-template-columns:minmax(0,1fr)}
+.r-wrow,.r-srow{grid-template-columns:16px minmax(0,1fr)}
+.r-meta,.r-mcol{grid-column:2}.r-meta{justify-content:flex-start}
+.r-lane{grid-template-columns:minmax(0,1fr)}
+.r-done{grid-template-columns:minmax(0,1fr) 120px 36px 60px 80px}.r-err{grid-template-columns:minmax(0,1fr)}
+@media (max-width:899.98px){.only-m{display:none!important}.fold:not(.ex) .f6{display:none!important}}
+@media (min-width:900px){
+.r-h1{padding:8px 20px}.r-h2{padding:0 20px 10px}.r-main{padding:20px 20px 32px}
+.r-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+.r-wrow{grid-template-columns:16px minmax(0,1fr) 330px}.r-srow{grid-template-columns:16px minmax(0,1fr) 130px 330px}
+.r-meta,.r-mcol{grid-column:auto}.r-meta{justify-content:flex-end}
+.r-lane{grid-template-columns:132px minmax(0,1fr)}
+.r-done{grid-template-columns:minmax(0,1fr) minmax(0,200px) 40px 72px 100px}.r-err{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+.only-s{display:none!important}.r-lane.fold:not(.ex) .f8{display:none!important}
+}
+@media (max-width:1179.98px){.only-l{display:none!important}}
+@media (min-width:1180px){.only-ml{display:none!important}.fold:not(.ex) .f6{display:none!important}}
+@media (min-width:1600px){
+.r-h1{padding:8px 28px}.r-h2{padding:0 28px 10px}.r-main{padding:20px 28px 32px}
+.r-attn{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
+.fold:not(.ex) .f5{display:none!important}
+.lb-less,.ex .lb-more{display:none}.ex .lb-less{display:inline}
+body[data-view="mixed"] .v-project,body[data-view="project"] .v-mixed{display:none!important}
+body[data-range="10"] .rg:not([data-r="10"]),body[data-range="7d"] .rg:not([data-r="7d"]),body[data-range="today"] .rg:not([data-r="today"]){display:none!important}
+.seg{background:transparent;color:#3a3a3c;box-shadow:none}
+.seg:not(:disabled):hover{background:rgba(0,0,0,.05)}.seg:not(:disabled):active{background:rgba(0,0,0,.09)}
+.seg:focus-visible,.tb:focus-visible,a:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.35)!important}
+.tb:hover{background:rgba(0,122,255,.08)!important}.tb:active{color:#0062cc!important}.tb-row:hover{background:#fafafc!important}
+.hv-row:hover{background:#fafafc!important}.hv-card:hover{box-shadow:0 0 0 .5px rgba(0,0,0,.16),0 4px 12px rgba(0,0,0,.10)!important}
+.hv-stat:hover{filter:brightness(.98)}.hv-ref:hover{background:#f5f5f7}.lk:hover{text-decoration:underline!important}
+.pi2{width:auto!important;min-width:14px;padding:0 2px;box-sizing:border-box}
+"""
+
+# 只存三项选择（视图、项目、已完成范围）；读不到或值无效时用默认值。
+SCRIPT = """(function(){var b=document.body,K='__KEY__',M=__MAP__,N={};for(var k in M)N[M[k]]=k;
+try{var s=JSON.parse(localStorage.getItem(K)||'{}')||{};if(s.view==='mixed'||s.view==='project')b.setAttribute('data-view',s.view);
+if(typeof s.project==='string'&&Object.prototype.hasOwnProperty.call(M,s.project))b.setAttribute('data-project',M[s.project]);
+if(s.range==='10'||s.range==='7d'||s.range==='today')b.setAttribute('data-range',s.range);}catch(e){}
+function save(){try{localStorage.setItem(K,JSON.stringify({view:b.getAttribute('data-view'),project:N[b.getAttribute('data-project')]||'全部',range:b.getAttribute('data-range')}));}catch(e){}}
+document.addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('button');if(!t||t.disabled)return;
+var set=t.getAttribute('data-set');if(set){b.setAttribute('data-'+set,t.getAttribute('data-k'));save();return;}
+if(t.getAttribute('data-act')==='more'){var f=t.closest('.fold');if(f)f.classList.toggle('ex');}});})();"""
+
+
+def read_card_safe(path: Path, source: str = "") -> Card:
+    """读不了的卡（没权限、不是 UTF-8 等）记成“读取失败”，不抛异常。服务模式用，保证服务不崩。"""
+    try:
+        return read_card(path, source)
+    except UnicodeDecodeError:
+        reason = "不是 UTF-8 文本"
+    except PermissionError:
+        reason = "没有读取权限"
+    except OSError as e:
+        reason = e.strerror or type(e).__name__
+    return Card(path, {}, [f"读取失败：{reason}"], source=source)
+
+
+def scan(config: dict, config_path: Path, tolerant: bool = False) -> tuple[list[Card], list[Missing]]:
+    """按配置扫描所有项目目录，读出全部状态卡。tolerant=True 时单张卡读失败不抛异常（服务模式）。"""
+    reader = read_card_safe if tolerant else read_card
+    cards: list[Card] = []
+    missing: list[Missing] = []
+    for project in config.get("projects", []):
+        name = project.get("name", project.get("path", ""))
+        root = resolve(project["path"], config_path.parent)
+        if not root.exists():
+            missing.append(Missing(name, str(root)))
+            continue
+        cards.extend(reader(p, name) for p in find_cards(root))
+    # 同分时的先后：按任务文件夹名（日期-编号-名称，约等于创建顺序）
+    cards.sort(key=lambda c: (c.path.parent.name, str(c.path)))
+    return cards, missing
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="生成 SoloCo 进度看板 board/看板.html")
+    parser.add_argument("--open", action="store_true", help="生成后用浏览器打开")
+    parser.add_argument("--config", help="指定配置文件（测试用）")
+    parser.add_argument("--now", help='固定当前时间，格式 "YYYY-MM-DD HH:MM"（测试用）')
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    config_path = Path(args.config).expanduser().resolve() if args.config else default_config_path()
+    config = load_config(config_path)
+    if args.now:
+        try:
+            now = datetime.strptime(args.now, TIME_FORMAT)
+        except ValueError:
+            sys.exit(f"--now 格式应为 YYYY-MM-DD HH:MM，现在是「{args.now}」")
+    else:
+        now = datetime.now()
+    cards, missing = scan(config, config_path)
+    good = [c for c in cards if not c.errors]
+    bad = [c for c in cards if c.errors]
+    OUTPUT_PATH.write_text(render(good, bad, config, now, missing), encoding="utf-8")
+
+    stale_days = int(config.get("stale_days", 3))
+    waiting = [c for c in good if c.fields.get("状态") == "等你决定"]
+    stuck = [c for c in good if c.fields.get("状态") != "等你决定" and stuck_reasons(c, now, stale_days)]
+    print(f"已生成：{OUTPUT_PATH}")
+    print(f"状态卡 {len(cards)} 张：正常 {len(good)}，格式有误 {len(bad)}")
+    print(f"等你决定 {len(waiting)}，卡住 {len(stuck)}")
+    for m in missing:
+        print(f"找不到项目路径，已跳过：{m.path}")
+    if args.open:
+        subprocess.run(["open", str(OUTPUT_PATH)], check=False)
+
+
+if __name__ == "__main__":
+    main()

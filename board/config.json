@@ -1,0 +1,6 @@
+{
+  "stale_days": 3,
+  "projects": [
+    { "name": "示例", "path": "示例" }
+  ]
+}

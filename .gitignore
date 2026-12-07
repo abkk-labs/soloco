@@ -1,0 +1,19 @@
+# 看板页面由脚本生成，不进仓库
+board/看板.html
+.DS_Store
+
+# 本机真实看板配置（含本机项目路径），仓库里只放示例 board/config.json
+board/config.local.json
+
+# 上传给设计工具的旧看板和截图，可能带真实数据
+board/设计稿/uploads/
+
+# 视觉比对截图（约 15MB），比对脚本和 summary.json 保留
+board/测试/截图对比/*.png
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 设计工具导出的原始压缩包：里面重复打包了 uploads/ 和带本机路径的旧稿，解压后的正式稿已单独放在 board/设计稿/
+board/设计稿/SoloCo进度看板设计.zip
