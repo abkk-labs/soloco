@@ -38,7 +38,9 @@ OUTPUT_PATH = BOARD_DIR / "看板.html"
 CARD_NAME = "状态.md"
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".next", ".turbo"}
 
-STAGES = ["总负责人", "产品经理", "设计师", "架构师", "工程师", "测试", "运维"]
+STAGES = ["项目负责人", "产品经理", "设计师", "架构师", "工程师", "测试", "运维"]
+# 改名前的旧岗位名 → 现名。旧卡照常识别、按现名显示和归列，不算格式有误（B16）
+LEGACY_STAGES = {"总负责人": "项目负责人"}
 STATUSES = ["待开始", "进行中", "等你决定", "返工中", "已完成"]
 TIERS = ["小", "中", "大"]
 REQUIRED = ["项目", "任务", "档位", "当前环节", "状态", "返工次数", "等你决定", "更新时间"]
@@ -115,6 +117,8 @@ def read_card(path: Path, source: str = "") -> Card:
     if missing:
         card.errors.append(f"缺少字段：{'、'.join(missing)}")
         fe.update((key, "缺失") for key in missing)
+    if fields.get("当前环节") in LEGACY_STAGES:
+        fields["当前环节"] = LEGACY_STAGES[fields["当前环节"]]
     tier, stage, status = fields.get("档位"), fields.get("当前环节"), fields.get("状态")
     if tier and tier not in TIERS:
         card.errors.append(f"档位 写成了「{tier}」，应为 {' / '.join(TIERS)}")
@@ -186,7 +190,7 @@ def project_initials(names: list[str]) -> dict[str, str]:
 
 # ---------------------------------------------------------------- 视图模型
 
-ROLE_INITIAL = {"总负责人": "总", "产品经理": "产", "设计师": "设", "架构师": "架", "工程师": "工", "测试": "测", "运维": "运"}
+ROLE_INITIAL = {"项目负责人": "项", "产品经理": "产", "设计师": "设", "架构师": "架", "工程师": "工", "测试": "测", "运维": "运"}
 TIER_SIZE = {"小": 1, "中": 2, "大": 3}
 STATUS_ICON = {
     "待开始": ("#8e8e93", "0%", "dashed"),
@@ -416,7 +420,7 @@ def build_columns(tasks: list[Task], ids: dict[str, str]) -> list[Column]:
     per = []
     for role in STAGES:
         own = [t for t in tasks if t.r == role and not t.is_wait]
-        waits = [t for t in tasks if t.is_wait] if role == "总负责人" else []
+        waits = [t for t in tasks if t.is_wait] if role == "项目负责人" else []
         per.append((role, own, waits, len(own) + len(waits)))
     max_n = max([0] + [p[3] for p in per])
     cols = []
@@ -649,7 +653,7 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
         out.append('<section style="display:flex;flex-direction:column;gap:12px;">')
         out.append(
             '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:0 4px;"><span style="font-size:15px;font-weight:600;">按环节</span>'
-            '<span class="v-mixed" style="font-size:12px;color:#6e6e73;">列头数字 = 该员工手上的未完成任务；等你决定计入总负责人</span>'
+            '<span class="v-mixed" style="font-size:12px;color:#6e6e73;">列头数字 = 该员工手上的未完成任务；等你决定计入项目负责人</span>'
             '<span class="v-project" style="font-size:12px;color:#6e6e73;">每个项目一块看板，列头数字 = 该员工手上的未完成任务</span>'
             f'<span style="flex:1;"></span>{legend}</div>'
         )

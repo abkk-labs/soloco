@@ -84,7 +84,7 @@ PANEL_CSS = """
 PANEL_SCRIPT = r"""(function(){
 var CARDS=__CARDS__,PI=__PI__,DK='soloco-board-detail',SK='__SK__';
 var MONO="ui-monospace,'SF Mono',Menlo,monospace";
-var RI={'总负责人':'总','产品经理':'产','设计师':'设','架构师':'架','工程师':'工','测试':'测','运维':'运'};
+var RI={'项目负责人':'项','产品经理':'产','设计师':'设','架构师':'架','工程师':'工','测试':'测','运维':'运'};
 var ICON={'待开始':['#8e8e93','0%','dashed'],'进行中':['#007aff','50%','solid'],'等你决定':['#ff9500','100%','solid'],'返工中':['#ff3b30','25%','solid'],'已完成':['#28cd41','100%','solid']};
 var SZN={'小':1,'中':2,'大':3};
 var TB='appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font:inherit;font-size:12px;font-weight:500;color:#007aff;cursor:pointer;';

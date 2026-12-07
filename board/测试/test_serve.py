@@ -295,6 +295,16 @@ class DetailTest(ServeBase):
         self.assertEqual(d["full"], str(card))
         self.assertEqual(d["now"], "21:23")
 
+    def test_legacy_stage_same_as_new(self):
+        # B16：旧值“总负责人”和新值“项目负责人”在详情面板里显示一致
+        old = self.detail(self.write_card("2026-12-03-A03-旧", 任务="旧", 当前环节="总负责人"))
+        new = self.detail(self.write_card("2026-12-03-A04-新", 任务="新", 当前环节="项目负责人"))
+        for d in (old, new):
+            self.assertEqual(d["kind"], "ok")
+            self.assertEqual(d["fields"]["当前环节"], "项目负责人")
+            self.assertEqual((d["fieldErr"], d["errors"]), ({}, []))
+        self.assertIn("var RI={'项目负责人':'项',", serve.PANEL_SCRIPT)
+
     def test_sibling_files_names_and_mtime_only(self):
         folder = self.proj / "2026-12-01-A01-甲"
         os.utime(folder / "开发说明.md", (datetime(2026, 12, 5, 11, 0).timestamp(),) * 2)

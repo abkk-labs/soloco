@@ -146,6 +146,35 @@ class RenderTest(Base):
         self.assertIn("disabled", out)
 
 
+class LegacyStageTest(Base):
+    """B16：旧岗位名“总负责人”照常识别，按“项目负责人”显示和归列。"""
+
+    def test_old_name_is_valid_and_normalized(self):
+        old = self.card("a", 当前环节="总负责人")
+        self.assertEqual(old.errors, [])
+        self.assertEqual(old.field_errors, {})
+        self.assertEqual(old.fields["当前环节"], "项目负责人")
+        self.assertEqual(self.card("b", 当前环节="项目负责人").errors, [])
+
+    def test_old_and_new_land_in_same_column(self):
+        cards = [self.card("a", 任务="旧卡", 当前环节="总负责人"), self.card("b", 任务="新卡", 当前环节="项目负责人")]
+        tasks = [build.make_task(c, NOW, 3, {}) for c in cards]
+        cols = build.build_columns(tasks, {"wait": "w", "stuck": "s"})
+        self.assertEqual(cols[0].role, "项目负责人")
+        self.assertEqual(sorted(t.n for t in cols[0].reg), ["新卡", "旧卡"])
+        self.assertEqual(sum(c.count for c in cols), 2)
+        out = self.render(cards)
+        self.assertNotIn("总负责人", out)
+        self.assertIn("等你决定计入项目负责人", out)
+        self.assertIn(">项</span>", out)  # 列头头像
+
+    def test_old_name_waiting_shows_new_name(self):
+        out = self.render([self.card("a", 当前环节="总负责人", 状态="等你决定", 等你决定="选 A 还是 B")])
+        self.assertIn("含等你决定 1（停在各环节）", out)
+        self.assertNotIn("总负责人", out)
+        self.assertIn(">项</span>项目负责人</span>", out)  # 等你决定行的岗位徽标
+
+
 class ProjectOrderTest(Base):
     """B13：项目筛选按名字字母顺序（不区分大小写），“全部”固定第一，与配置书写顺序无关。"""
 
