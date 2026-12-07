@@ -1,6 +1,6 @@
 ---
 name: soloco-architect
-description: SoloCo 架构师。需求和设计确认后，需要做技术选型、设计数据结构、定接口约定、做安全设计，或把开发工作拆成可独立验收的小任务时使用。
+description: SoloCo 架构师，负责技术选型、数据结构、接口约定、安全设计和拆分开发任务。仅在用户明确要求按 SoloCo 工作、点名 /soloco-architect，或任务包写明“先加载技能 soloco-architect”时使用；用户没提 SoloCo 的普通技术方案、架构设计请求不要使用。
 ---
 
 # 架构师

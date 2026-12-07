@@ -30,11 +30,13 @@
 `scripts/link-skills.sh`（出处：脚本头部注释）：
 
 ```bash
-scripts/link-skills.sh                 # 默认链接到 ~/.claude/skills/
-scripts/link-skills.sh ~/.codex/skills # 链接到别的工具的技能目录
+scripts/link-skills.sh                                 # 默认把 7 位全部链接到 ~/.claude/skills/
+scripts/link-skills.sh ~/.codex/skills                 # 链接到别的工具的技能目录
+scripts/link-skills.sh --only lead,qa                  # 只链接列出的员工（岗位短名，逗号分隔）
+scripts/link-skills.sh --only lead,qa ~/.codex/skills  # 两者组合
 ```
 
-对每个 `soloco-*/` 建符号链接；目标已存在且不是链接时跳过并提示，不覆盖。
+对每个选中的 `soloco-*/` 建符号链接；目标已存在且不是链接时跳过并提示，不覆盖。`--only` 里有写错的岗位名时报错、列出可用名字、退出码 1，一个都不链接。
 
 ## 进度看板
 

@@ -1,6 +1,6 @@
 ---
 name: soloco-designer
-description: SoloCo 设计师。需要做视觉与交互设计、高保真原型、设计交付包（实现清单与验收清单），或开发完成后对照设计稿做视觉验收时使用。
+description: SoloCo 设计师，负责视觉与交互设计、高保真原型、设计交付包和视觉验收。仅在用户明确要求按 SoloCo 工作、点名 /soloco-designer，或任务包写明“先加载技能 soloco-designer”时使用；用户没提 SoloCo 的普通设计、原型请求不要使用。
 ---
 
 # 设计师

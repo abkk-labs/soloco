@@ -84,9 +84,20 @@ soloco-pm/
 scripts/link-skills.sh
 ```
 
-默认链接到 Claude Code 的 `~/.claude/skills/`。其他工具传入它的技能目录，例如 `scripts/link-skills.sh ~/.codex/skills`。新开的对话才会读到新链接的员工。
+默认把 7 位员工全部链接到 Claude Code 的 `~/.claude/skills/`。其他工具传入它的技能目录，例如 `scripts/link-skills.sh ~/.codex/skills`。新开的对话才会读到新链接的员工。
 
-手动调用：在对话里输入 `/soloco-pm` 这样的技能名。不手动调用时，AI 会根据员工简介自己判断。
+只装其中几位，用 `--only` 加岗位短名（lead、pm、designer、architect、engineer、qa、ops），逗号分隔，可以和技能目录一起用：
+
+```bash
+scripts/link-skills.sh --only lead,qa                  # 只装总负责人和测试
+scripts/link-skills.sh --only lead,qa ~/.codex/skills  # 装到其他工具
+```
+
+岗位名写错时脚本报错、列出可用名字，一个都不链接。技能目录里已有同名的普通文件或文件夹时跳过，不覆盖。
+
+什么时候会用到员工：只有你明确要按 SoloCo 工作时，比如输入 `/soloco-pm` 这样的技能名、说“按 SoloCo 来做”，或者任务包里写了“先加载技能 soloco-<岗位>”。没提 SoloCo 的普通写代码、测试、设计请求一般不会用到它们，和你已有的技能、规矩并存时一般不会抢活。这是靠员工简介（`SKILL.md` 开头的 `description`）告诉 AI 什么时候用、什么时候不用，是给 AI 的提示，不是硬开关。
+
+已有自己工作流的人，建议先只装总负责人和测试（`--only lead,qa`），用顺了再装其他岗位。
 
 ## 进度看板
 
