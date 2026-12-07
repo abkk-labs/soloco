@@ -111,7 +111,7 @@ tail -f ~/Library/Logs/soloco-board.log                                         
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 67 个测试（`test_build.py` 24 个、`test_serve.py` 43 个；其中解析进展记录时间的 5 个要用 node 跑页面代码，本机没有 node 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 69 个测试（`test_build.py` 24 个、`test_serve.py` 45 个；其中解析进展记录时间的 7 个要用 node 跑页面代码，本机没有 node 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded}/`，不要手改，改了生成脚本就重新生成。
 
 ### 截图对比（出处：`board/测试/截图对比/脚本/`、`board/开发说明-B04.md`）

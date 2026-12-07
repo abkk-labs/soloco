@@ -482,6 +482,19 @@ class LogTimeTest(unittest.TestCase):
         self.assertEqual(got[0][2], "12-08 开会")
         self.assertEqual(got[1][2], "13-45：甲")
 
+    def test_day_by_month(self):
+        # B12：日期按月份校验；不带年份的 02-29 放行，带年份按闰年判断
+        ok = ["02-29", "2028-02-29", "2000-02-29", "01-31", "12-31", "04-30", "2027-02-28"]
+        bad = ["2027-02-29", "1900-02-29", "02-30", "04-31", "06-31", "09-31", "11-31", "02-31", "01-32"]
+        got = self.run_js(["\n".join("- " + x + "：甲" for x in ok + bad)])[0]
+        self.assertEqual([g[1] for g in got[:len(ok)]], ok)
+        self.assertEqual([g[0] for g in got[len(ok):]], [""] * len(bad))
+        self.assertEqual(got[len(ok)][2], "2027-02-29：甲")
+
+    def test_day_by_month_with_clock(self):
+        got = self.run_js(["- 02-29 23:59：甲\n- 04-31 09:00：乙\n- 2028-02-29 00:00：丙"])[0]
+        self.assertEqual([g[0] for g in got], ["02-29 23:59", "", "02-29 00:00"])
+
     def test_mixed_and_none(self):
         mixed, none = self.run_js(["- 来源：kk\n- 12-08 01:19：派活\n1. 第一步", "- 普通文字\n1. 第一步\n2. 第二步"])
         self.assertEqual([g[0] for g in mixed], ["", "12-08 01:19", ""])
@@ -489,10 +502,13 @@ class LogTimeTest(unittest.TestCase):
         self.assertEqual([g[3] for g in none], ["•", "1.", "2."])
 
     def test_layout_rules_in_script(self):
-        # 有时间：84px 时间列、没时间的格留空；全无时间：不要时间列，圆点 / 序号只占自己的宽度
+        # 有时间：84px 时间列、没时间的格留空；全无时间：不要时间列
         self.assertIn("var timed=blocks.some(function(b){return b.item&&b.time;});", serve.PANEL_SCRIPT)
         self.assertIn("(timed?'84px':'auto')", serve.PANEL_SCRIPT)
         self.assertIn("(timed&&b.ordered?[b.mark+' ']:[])", serve.PANEL_SCRIPT)
+        # B12：全无时间时圆点 / 序号放进同宽一列，右对齐、等宽数字，列宽按最长序号定、至少 3ch
+        self.assertIn("var markW=blocks.reduce(function(w,b){return b.item?Math.max(w,b.mark.length):w;},3)+'ch';", serve.PANEL_SCRIPT)
+        self.assertIn("'display:block;width:'+markW+';text-align:right;", serve.PANEL_SCRIPT)
 
 
 class ArgsTest(unittest.TestCase):

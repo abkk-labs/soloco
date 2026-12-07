@@ -203,10 +203,13 @@ function segs(text){
 /*MD-BEGIN*/
 // 顶层条目开头的时间：(YYYY-)MM-DD( HH:MM)，后接全角或半角冒号（前后可有空格）。月日、时分不合法的不算时间
 function itemTime(t){
-  var m=/^((?:\d{4}-)?(\d{2})-(\d{2})(?:[ \t]+(\d{2}):(\d{2}))?)[ \t]*[：:][ \t]*([\s\S]*)$/.exec(t);if(!m)return null;
-  var mo=+m[2],d=+m[3];if(mo<1||mo>12||d<1||d>31)return null;
-  if(m[4]!==undefined&&(+m[4]>23||+m[5]>59))return null;
-  return {raw:m[1],show:m[2]+'-'+m[3]+(m[4]!==undefined?' '+m[4]+':'+m[5]:''),rest:m[6]};
+  var m=/^((?:(\d{4})-)?(\d{2})-(\d{2})(?:[ \t]+(\d{2}):(\d{2}))?)[ \t]*[：:][ \t]*([\s\S]*)$/.exec(t);if(!m)return null;
+  // 按月份定最多几日；2 月不带年份一律放行 29 日，带年份按该年是否闰年
+  var y=m[2],mo=+m[3],d=+m[4];if(mo<1||mo>12||d<1)return null;
+  var leap=y===undefined||(+y%4===0&&+y%100!==0)||+y%400===0;
+  if(d>[31,leap?29:28,31,30,31,30,31,31,30,31,30,31][mo-1])return null;
+  if(m[5]!==undefined&&(+m[5]>23||+m[6]>59))return null;
+  return {raw:m[1],show:m[3]+'-'+m[4]+(m[5]!==undefined?' '+m[5]+':'+m[6]:''),rest:m[7]};
 }
 function parseMd(src){
   var blocks=[],code=null;
@@ -229,12 +232,13 @@ function parseMd(src){
 function logView(body){
   var blocks=parseMd(body),items=blocks.filter(function(b){return b.item;}).length;
   // 卡里至少一条带时间：保留 84px 时间列，没时间的条目时间格留空（有序条目的序号放进正文开头）；
-  // 一条都没有：不要时间列，条目前是原来的圆点或序号，只占自己的宽度
+  // 一条都没有：不要时间列，圆点和序号放在同宽的一列里右对齐，列宽按这张卡最长的序号定（至少两位数加点），正文起点一致
   var timed=blocks.some(function(b){return b.item&&b.time;});
+  var markW=blocks.reduce(function(w,b){return b.item?Math.max(w,b.mark.length):w;},3)+'ch';
   var list=h('div','display:flex;flex-direction:column;gap:12px;max-width:620px;',blocks.map(function(b){
     if(b.item)return h('div','display:grid;grid-template-columns:'+(timed?'84px':'auto')+' minmax(0,1fr);column-gap:'+(timed?'12px':'8px')+';align-items:baseline;',[
       timed?h('span','font-size:12px;color:#8e8e93;font-variant-numeric:tabular-nums;white-space:nowrap;',[b.time],b.full?{title:b.full}:null)
-        :h('span','font-size:13px;line-height:1.6;color:#aeaeb2;',[b.mark]),
+        :h('span','display:block;width:'+markW+';text-align:right;font-size:13px;line-height:1.6;color:#aeaeb2;font-variant-numeric:tabular-nums;white-space:nowrap;',[b.mark]),
       h('div','font-size:13px;line-height:1.6;color:#1d1d1f;min-width:0;overflow-wrap:anywhere;',(timed&&b.ordered?[b.mark+' ']:[]).concat(segs(b.t)).concat(b.kids.length?[
         h('div','display:flex;flex-direction:column;gap:2px;margin-top:4px;',b.kids.map(function(k){
           return h('div','display:grid;grid-template-columns:14px minmax(0,1fr);font-size:13px;line-height:1.55;color:#3a3a3c;',[
