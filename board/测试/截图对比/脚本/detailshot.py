@@ -225,7 +225,7 @@ def shoot_gen(key, w, out):
         if key == 'gone':
             os.remove(path)
         # 用真实的鼠标点击打开（和人点卡片一样），焦点环规则也和真实使用一致
-        pos = ws.js(f'''(function(){{var p={json.dumps(path)};var as=[].slice.call(document.querySelectorAll('a[href^="/card?"]')).filter(function(a){{return a.offsetParent!==null&&new URLSearchParams(a.getAttribute('href').slice(6)).get('path')===p;}});
+        pos = ws.js(f'''(function(){{var p={json.dumps(path)};var as=[].slice.call(document.querySelectorAll('a[href^="/?card="]')).filter(function(a){{return a.offsetParent!==null&&new URLSearchParams(a.getAttribute('href').slice(1)).get('card')===p;}});
           if(!as.length)return null;as[0].scrollIntoView({{block:'center'}});var r=as[0].getBoundingClientRect();return {{x:r.left+Math.min(20,r.width/2),y:r.top+r.height/2}};}})()''')
         if not pos:
             raise RuntimeError(f'看板上找不到这张卡：{key}')

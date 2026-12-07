@@ -66,9 +66,9 @@ python3 board/serve.py --config <路径>  # 同 build.py
 - 默认端口 8787，只监听 `127.0.0.1`。Ctrl+C 退出。
 - 接口：
   - `GET /`：看板页面。每次请求都重读配置和全部状态卡，改配置不用重启。
+  - `GET /?card=<编码后的状态卡路径>`：看板页面，加载后自动打开这张卡的详情面板。服务模式下卡片和“格式有误”行的链接都指向这里：普通点击在当前页开面板，地址栏不变；Cmd / Ctrl / Shift / Alt / 中键点击在新标签页打开看板并直接弹出面板。关面板时用 `history.replaceState` 去掉参数，刷新不会再弹出。原文页 `/card` 已在 B17 去掉，请求返回 404。
   - `GET /fingerprint`：状态卡指纹（纯文本）。页面在前台时每 30 秒问一次，变了才重新加载。
-  - `GET /card?path=…`：某张 `状态.md` 的原文。只放行配置里项目目录下、文件名为 `状态.md` 的文件，路径先规范化再判断，其余一律 404。
-  - `GET /detail?path=…`：点卡片打开的详情面板要的数据（JSON：字段、卡住原因、格式错误、正文、同目录文件的名字和修改时间，不含文件内容）。放行规则同 `/card`。
+  - `GET /detail?path=…`：点卡片打开的详情面板要的数据（JSON：字段、卡住原因、格式错误、正文、同目录文件的名字和修改时间，不含文件内容）。只放行配置里项目目录下、文件名为 `状态.md` 的文件，路径先规范化再判断，其余一律 404。
 - 安全：Host 头不是 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求一律 403（防 DNS 重绑定）。原因：服务能读本机项目目录，不能让别的网页借浏览器读到。
 
 ### 配置分工（出处：`board/build.py` 的 `CONFIG_PATH`、`CONFIG_LOCAL_PATH` 和文件头注释，`.gitignore`）
@@ -113,7 +113,7 @@ tail -f ~/Library/Logs/soloco-board.log                                         
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 83 个测试（`test_build.py` 37 个、`test_serve.py` 46 个；其中解析进展记录时间的 7 个要用 node 跑页面代码，本机没有 node 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 85 个测试（`test_build.py` 37 个、`test_serve.py` 48 个；其中解析进展记录时间的 7 个要用 node 跑页面代码，本机没有 node 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded}/`，不要手改，改了生成脚本就重新生成。
 
 ### 截图对比（出处：`board/测试/截图对比/脚本/`、`board/开发说明-B04.md`）
@@ -156,7 +156,6 @@ python3 -B -m unittest discover -s board/测试
 ## 已知遗留
 
 - 读卡时文件刚好被删，文案是系统英文原文“读取失败：No such file or directory”，没有中文化。（出处：`docs/reports/2026-12-08-B07-读卡两处修复/` 测试复核）
-- 服务模式打开没有读取权限的卡的原文（`/card`）返回 500（服务不崩，日志有 PermissionError），宜改成 403/404 并附说明。（同上）
 - 自启日志 `~/Library/Logs/soloco-board.log` 不轮转；端口被长期占用时每 30 秒写两行，会一直增长。
 - “真正重新登录后自动启动”没有实测，只验证过 `launchctl bootstrap` 加载时 `RunAtLoad` 生效。
 - 本机 Homebrew Python 的 `pyexpat` 和系统 `libexpat` 不匹配，导入 `plistlib` 等 XML 模块会报 `Symbol not found`，所以安装脚本手写 plist XML。修法：`brew reinstall python@3.15` 或升级。（出处：`board/开发说明-B02.md` 开机自启一节）

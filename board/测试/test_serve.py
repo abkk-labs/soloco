@@ -19,7 +19,7 @@ import threading
 import unittest
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import build  # noqa: E402
@@ -96,7 +96,7 @@ class PageTest(ServeBase):
         self.assertNotIn("重新运行脚本刷新", live)
         self.assertNotIn("file://", live)
         static = self.static_html()
-        norm_live = re.sub(r'href="/card\?path=[^"]*"', 'href="#"', live)
+        norm_live = re.sub(r'href="/\?card=[^"]*"', 'href="#"', live)
         norm_live = norm_live.replace("更新于 21:23 · 只读 · 自动刷新", "STAMP")
         norm_live = re.sub(r"</div><script>\(function\(\)\{\nvar CARDS=.*?</script></body>", "</div></body>", norm_live, flags=re.S)
         norm_live = norm_live.replace(serve.PANEL_CSS + "</style>", "</style>", 1)
@@ -179,31 +179,66 @@ class FingerprintTest(ServeBase):
         self.assertNotEqual(a, self.fp())
 
 
-class CardTest(ServeBase):
-    def card_url(self, raw: str) -> str:
-        return "/card?path=" + quote(raw, safe="")
+class CardLinkTest(ServeBase):
+    """B17：原文页 /card 去掉；卡片链接改成看板页带 card 参数，加载后自动打开这张卡的面板。"""
 
-    def test_serves_card_text(self):
-        path = self.proj / "2026-12-01-A01-甲" / "状态.md"
-        status, headers, body = self.get(self.card_url(str(path)))
-        self.assertEqual(status, 200)
-        self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
-        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
-        self.assertEqual(body, path.read_bytes())
+    def links(self, page: str) -> list[str]:
+        return sorted(set(re.findall(r'href="(/\?card=[^"]*)"', page)))
 
-    def test_page_links_work(self):
+    def test_card_endpoint_removed(self):
+        card = self.proj / "2026-12-01-A01-甲" / "状态.md"
+        for url in ("/card?path=" + quote(str(card), safe=""), "/card", "/card?path="):
+            status, _, body = self.get(url)
+            self.assertEqual(status, 404, url)
+            self.assertNotIn("项目: Meadow".encode(), body)
+        self.assertNotIn("/card?", self.get("/")[2].decode())
+
+    def test_page_links_point_to_board_with_card_param(self):
         page = self.get("/")[2].decode()
-        links = sorted(set(re.findall(r'href="(/card\?path=[^"]*)"', page)))
+        links = self.links(page)
         self.assertEqual(len(links), 2)
         for link in links:
-            status, _, body = self.get(link.replace("&amp;", "&"))
-            self.assertEqual(status, 200)
-            self.assertTrue(body.startswith("---\n项目: Meadow".encode()))
+            raw = parse_qs(urlsplit(link.replace("&amp;", "&")).query)["card"]
+            self.assertEqual(len(raw), 1)
+            self.assertTrue(raw[0].endswith("/状态.md"))
+            # 链接本身打开的是看板页；面板数据从 /detail 取，同一个路径能取到
+            status, headers, body = self.get(link.replace("&amp;", "&"))
+            self.assertEqual((status, headers["Content-Type"]), (200, "text/html; charset=utf-8"))
+            self.assertEqual(self.get("/detail?path=" + quote(raw[0], safe=""))[0], 200)
 
-    def test_error_card_link_works(self):
+    def test_error_card_link_uses_same_form(self):
         self.write_card("2026-12-05-A05-错", 档位="中等")
         page = self.get("/")[2].decode()
-        self.assertIn(quote(str(self.proj / "2026-12-05-A05-错" / "状态.md"), safe=""), page)
+        self.assertIn('href="/?card=' + quote(str(self.proj / "2026-12-05-A05-错" / "状态.md"), safe="") + '"', page)
+        self.assertEqual(len(self.links(page)), 3)
+
+    def test_card_param_page_same_as_plain_page(self):
+        # 带参数的地址只是看板本身；参数不合法也照样返回看板，不读出任何文件
+        plain = self.get("/")[2]
+        for raw in ("/etc/passwd", str(self.outside / "状态.md"), str(self.proj) + "/../outside/状态.md", "x"):
+            status, _, body = self.get("/?card=" + quote(raw, safe=""))
+            self.assertEqual(status, 200, raw)
+            self.assertEqual(body, plain, raw)
+            self.assertNotIn(b"secret", body)
+        self.assertEqual(self.get("/?card=x", host="evil.example")[0], 403)
+
+    def test_script_opens_panel_from_param_and_cleans_url(self):
+        js = serve.PANEL_SCRIPT
+        self.assertIn("if(href.indexOf('/?card=')!==0)return null;", js)
+        self.assertIn("new URLSearchParams(location.search).get('card')", js)
+        self.assertIn("history.replaceState(", js)
+        self.assertNotIn("pushState", js)  # 不新增历史记录，后退键行为不变
+        self.assertIn("if(want&&!(saved&&saved.path===want))open(want,null,{restore:true});", js)
+        # 关面板时去掉参数
+        close = js.split("function close(){", 1)[1].split("\nfunction ", 1)[0]
+        self.assertIn("dropUrlCard();", close)
+
+
+class AllowRulesTest(ServeBase):
+    """/detail 的放行规则（原来同时管 /card；B17 去掉 /card 后这些用例改测 /detail）。"""
+
+    def card_url(self, raw: str) -> str:
+        return "/detail?path=" + quote(raw, safe="")
 
     def assert_404(self, path: str):
         status, _, body = self.get(path)
@@ -224,17 +259,17 @@ class CardTest(ServeBase):
         self.assert_404(self.card_url("proj/2026-12-01-A01-甲/状态.md"))
         self.assert_404(self.card_url("../outside/状态.md"))
         # 编码绕过：双重编码、%2e%2e、反斜杠、NUL
-        self.assert_404("/card?path=" + quote(quote(str(card), safe=""), safe=""))
-        self.assert_404("/card?path=" + quote(str(self.proj), safe="") + "%2f%2e%2e%2foutside%2f%E7%8A%B6%E6%80%81.md")
-        self.assert_404("/card?path=" + quote(str(self.proj) + "\\..\\outside\\状态.md", safe=""))
-        self.assert_404("/card?path=" + quote(str(card), safe="") + "%00")
-        self.assert_404("/card?path=" + quote(str(card), safe="") + "%00.txt")
+        self.assert_404("/detail?path=" + quote(quote(str(card), safe=""), safe=""))
+        self.assert_404("/detail?path=" + quote(str(self.proj), safe="") + "%2f%2e%2e%2foutside%2f%E7%8A%B6%E6%80%81.md")
+        self.assert_404("/detail?path=" + quote(str(self.proj) + "\\..\\outside\\状态.md", safe=""))
+        self.assert_404("/detail?path=" + quote(str(card), safe="") + "%00")
+        self.assert_404("/detail?path=" + quote(str(card), safe="") + "%00.txt")
         # 非 状态.md
         self.assert_404(self.card_url(str(card.parent / "开发说明.md")))
         self.assert_404(self.card_url(str(card.parent)))
         # 缺参数、空参数、两个 path
-        self.assert_404("/card")
-        self.assert_404("/card?path=")
+        self.assert_404("/detail")
+        self.assert_404("/detail?path=")
         self.assert_404(self.card_url(str(card)) + "&path=" + quote(str(card), safe=""))
         # 路径里绕到其他地方再回来也必须落在允许的卡上才放行
         self.assertEqual(self.get(self.card_url(str(self.proj) + "/../proj/2026-12-01-A01-甲/状态.md"))[0], 200)

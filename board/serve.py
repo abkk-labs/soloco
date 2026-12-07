@@ -12,10 +12,11 @@
 接口：
     GET /             看板页面（每次请求都重读配置文件和全部状态卡）
     GET /fingerprint  状态卡指纹（纯文本）；页面每 30 秒问一次，变了才重新加载
-    GET /card?path=…  某张 状态.md 的原文（text/plain）。只放行 config 里项目目录下、
-                      文件名为 状态.md 的文件；路径先规范化（解析 .. 和符号链接）再判断，其余一律 404
+    GET /?card=…      看板页面，加载后自动打开这张卡的详情面板（卡片链接就指向这里，
+                      所以 Cmd / 中键点卡片会在新标签页打开看板并直接弹出面板）
     GET /detail?path=…  详情面板要的数据（JSON）：解析好的字段、卡住原因、格式错误、正文、
-                      同目录文件名和修改时间（不含内容）。放行规则和 /card 完全一样
+                      同目录文件名和修改时间（不含内容）。只放行 config 里项目目录下、文件名为
+                      状态.md 的文件；路径先规范化（解析 .. 和符号链接）再判断，其余一律 404
 
 安全：只监听 127.0.0.1；Host 头不是 127.0.0.1 / localhost 的请求一律拒绝（防 DNS 重绑定）。
 """
@@ -79,7 +80,8 @@ PANEL_CSS = """
 .dp button:focus-visible,.dp a:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.35)!important}
 """
 
-# 面板脚本：拦截看板上指向 /card 的普通点击（含回车），在右侧打开面板；Cmd / Ctrl / Shift / Alt / 中键点击不拦截（Q9）。
+# 面板脚本：拦截看板上指向 /?card=… 的普通点击（含回车），在右侧打开面板，地址栏不变；Cmd / Ctrl / Shift / Alt / 中键点击不拦截，
+# 浏览器照常在新标签页打开 /?card=…，页面加载后按参数自动打开面板（B17）。关面板时去掉地址栏里的 card 参数，免得刷新又弹出。
 # 所有数据都用 textContent 插入，不拼 HTML；链接只认 http(s)（Q8、Q11）。打开哪张卡记在 sessionStorage，自动刷新后重开（Q5、Q6）。
 PANEL_SCRIPT = r"""(function(){
 var CARDS=__CARDS__,PI=__PI__,DK='soloco-board-detail',SK='__SK__';
@@ -306,8 +308,13 @@ function load(path,opts){
     if(opts.scroll)st.body.scrollTop=opts.scroll;
   }).catch(function(){if(my!==seq||!st)return;clearTimeout(t150);clearTimeout(timer);frame(k.p,k.n,'',[stateView('offline')]);});
 }
+function urlCard(){try{return new URLSearchParams(location.search).get('card');}catch(e){return null;}}
+function dropUrlCard(){
+  try{var q=new URLSearchParams(location.search);if(!q.has('card'))return;q.delete('card');q=q.toString();
+    history.replaceState(history.state,'',location.pathname+(q?'?'+q:'')+location.hash);}catch(e){}
+}
 function open(path,opener,opts){
-  opts=opts||{};st={path:path,opener:opener,body:null,closeBtn:null};save();
+  opts=opts||{};if(urlCard()!==path)dropUrlCard();st={path:path,opener:opener,body:null,closeBtn:null};save();
   if(board){board.inert=true;board.setAttribute('aria-hidden','true');}
   root.classList.remove('on');root.classList.toggle('now',!!opts.restore);root.hidden=false;
   load(path,opts);
@@ -318,13 +325,14 @@ function close(){
   if(!st)return;var o=st.opener,path=st.path;seq++;clearTimeout(t150);if(ctl)try{ctl.abort();}catch(e){}
   st=null;root.hidden=true;root.classList.remove('on');dr.textContent='';
   try{sessionStorage.removeItem(DK);}catch(e){}
+  dropUrlCard();
   if(board){board.inert=false;board.removeAttribute('aria-hidden');}
   if(!o||!document.contains(o)||o.offsetParent===null){o=null;
     var as=document.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){if(as[i].offsetParent!==null&&cardPath(as[i])===path){o=as[i];break;}}}
   if(!o){var ms=document.querySelectorAll('main');for(var j=0;j<ms.length;j++)if(ms[j].offsetParent!==null){o=ms[j];o.setAttribute('tabindex','-1');break;}}
   if(o)o.focus();
 }
-function cardPath(a){var href=a.getAttribute('href')||'';if(href.indexOf('/card?')!==0)return null;try{return new URLSearchParams(href.slice(6)).get('path');}catch(e){return null;}}
+function cardPath(a){var href=a.getAttribute('href')||'';if(href.indexOf('/?card=')!==0)return null;try{return new URLSearchParams(href.slice(1)).get('card');}catch(e){return null;}}
 document.addEventListener('click',function(e){
   if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
   var a=e.target.closest&&e.target.closest('a[href]');if(!a||root.contains(a))return;
@@ -343,7 +351,9 @@ document.addEventListener('keydown',function(e){
 },true);
 window.addEventListener('pagehide',save);
 var saved=null;try{saved=JSON.parse(sessionStorage.getItem(DK)||'null');}catch(e){}
-if(saved&&typeof saved.path==='string')open(saved.path,null,{restore:true,updated:auto,scroll:saved.scroll|0});
+var want=urlCard();
+if(want&&!(saved&&saved.path===want))open(want,null,{restore:true});
+else if(saved&&typeof saved.path==='string')open(saved.path,null,{restore:true,updated:auto,scroll:saved.scroll|0});
 })();"""
 
 
@@ -400,7 +410,8 @@ def fingerprint(config_path: Path) -> str:
 
 
 def card_link(path: Path) -> str:
-    return "/card?path=" + quote(str(path), safe="")
+    """服务模式下卡片和“格式有误”行的链接：看板页带 card 参数，加载后自动打开这张卡的面板。"""
+    return "/?card=" + quote(str(path), safe="")
 
 
 def card_title(card: build.Card) -> tuple[str, str]:
@@ -609,13 +620,6 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 body = json.dumps(card_detail(real, self.config_path, self.now), ensure_ascii=False)
                 self._send(200, body.encode("utf-8"), "application/json; charset=utf-8", head_only)
-            elif url.path == "/card":
-                values = parse_qs(url.query, keep_blank_values=True).get("path", [])
-                real = allowed_card(values[0], self.config_path) if len(values) == 1 else None
-                if real is None:
-                    self._text(404, "找不到", head_only)
-                    return
-                self._send(200, real.read_bytes(), "text/plain; charset=utf-8", head_only)
             else:
                 self._text(404, "找不到", head_only)
         except ConfigError as e:
