@@ -113,7 +113,7 @@ def render_page(config_path: Path, now: datetime | None = None) -> str:
     now = now or datetime.now()
     fp = fingerprint(config_path)  # 先算指纹再读卡：读卡期间有变化，下一次轮询会发现
     config = load_config(config_path)
-    cards, missing = build.scan(config, config_path, tolerant=True)
+    cards, missing = build.scan(config, config_path)
     good = [c for c in cards if not c.errors]
     bad = [c for c in cards if c.errors]
     script = LIVE_SCRIPT.replace("__FP__", fp).replace("__SK__", SCROLL_KEY).replace("__MS__", str(POLL_MS))

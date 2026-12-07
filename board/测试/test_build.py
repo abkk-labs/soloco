@@ -7,7 +7,11 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -139,6 +143,98 @@ class ArgsTest(unittest.TestCase):
     def test_test_only_args(self):
         a = build.parse_args(["--config", "x.json", "--now", "2026-12-07 21:23", "--open"])
         self.assertEqual((a.config, a.now, a.open), ("x.json", "2026-12-07 21:23", True))
+
+
+class ColonTest(unittest.TestCase):
+    """B07：每行按最先出现的冒号（半角或全角）切开，值里的冒号原样保留。"""
+
+    def parse(self, line: str) -> dict[str, str]:
+        return build.parse_front_matter(f"---\n{line}\n---\n")
+
+    def test_half_key_keeps_full_in_value(self):
+        self.assertEqual(self.parse("等你决定: 选A：还是B"), {"等你决定": "选A：还是B"})
+
+    def test_full_key_keeps_half_in_value(self):
+        self.assertEqual(self.parse("等你决定：选A:还是B"), {"等你决定": "选A:还是B"})
+
+    def test_many_colons_in_value(self):
+        self.assertEqual(self.parse("等你决定: 甲：乙:丙：丁 12:30"), {"等你决定": "甲：乙:丙：丁 12:30"})
+        self.assertEqual(self.parse("等你决定：甲:乙：丙"), {"等你决定": "甲:乙：丙"})
+
+    def test_full_width_key_colon(self):
+        self.assertEqual(self.parse("档位：中"), {"档位": "中"})
+        self.assertEqual(self.parse("更新时间：2026-12-07 10:00"), {"更新时间": "2026-12-07 10:00"})
+
+    def test_card_shows_value_with_colon(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "a" / "状态.md"
+            path.parent.mkdir()
+            text = "---\n" + "".join(f"{k}: {v}\n" for k, v in dict(FIELDS, 状态="等你决定", 等你决定="选A：还是B").items()) + "---\n"
+            path.write_text(text, encoding="utf-8")
+            card = build.read_card(path, "Meadow")
+            self.assertEqual(card.errors, [])
+            out = build.render([card], [], {"stale_days": 3, "projects": [{"name": "Meadow", "path": d}]}, NOW, [])
+            self.assertIn("选A：还是B", out)
+            self.assertNotIn("选A:还是B", out)
+
+
+class StaticUnreadableTest(unittest.TestCase):
+    """B07：静态模式碰到读不了的卡（没权限、不是 UTF-8）照常生成看板，卡列进“格式有误”区。
+
+    把 build.py 复制到临时目录再跑，输出写在临时目录，不碰 board/看板.html。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        shutil.copy(Path(build.__file__), self.root / "build.py")
+        self.proj = self.root / "proj"
+        good = self.proj / "2026-12-01-A01-好" / "状态.md"
+        good.parent.mkdir(parents=True)
+        good.write_text("---\n" + "".join(f"{k}: {v}\n" for k, v in FIELDS.items()) + "---\n", encoding="utf-8")
+        (self.root / "config.json").write_text(json.dumps({"stale_days": 3, "projects": [{"name": "Meadow", "path": "proj"}]}), encoding="utf-8")
+
+    def tearDown(self):
+        for p in self.proj.rglob("状态.md"):
+            p.chmod(0o644)
+        self.tmp.cleanup()
+
+    def add(self, folder: str, data: bytes, mode: int | None = None) -> None:
+        path = self.proj / folder / "状态.md"
+        path.parent.mkdir()
+        path.write_bytes(data)
+        if mode is not None:
+            path.chmod(mode)
+
+    def run_build(self) -> tuple[subprocess.CompletedProcess, str]:
+        r = subprocess.run([sys.executable, "-B", str(self.root / "build.py"), "--config", str(self.root / "config.json"),
+                            "--now", "2026-12-07 21:23"], capture_output=True, text=True)
+        page = (self.root / "看板.html").read_text(encoding="utf-8") if r.returncode == 0 else ""
+        return r, page
+
+    def test_non_utf8(self):
+        self.add("2026-12-02-A02-乱码", b"\xff\xfe\x00---\n")
+        r, page = self.run_build()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("读取失败：不是 UTF-8 文本", page)
+        self.assertIn("状态卡 2 张：正常 1，格式有误 1", r.stdout)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root 无视文件权限")
+    def test_no_permission_and_non_utf8(self):
+        self.add("2026-12-02-A02-乱码", b"\xff\xfe\x00---\n")
+        self.add("2026-12-03-A03-无权限", ("---\n" + "".join(f"{k}: {v}\n" for k, v in FIELDS.items()) + "---\n").encode(), 0o000)
+        r, page = self.run_build()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("读取失败：没有读取权限", page)
+        self.assertIn("读取失败：不是 UTF-8 文本", page)
+        self.assertIn("2 处格式有误或读取失败", page)
+        self.assertIn("状态卡 3 张：正常 1，格式有误 2", r.stdout)
+
+    def test_same_cards_as_serve_mode(self):
+        # 两种模式共用 scan()：同一批卡读出的错误一模一样
+        self.add("2026-12-02-A02-乱码", b"\xff\xfe\x00---\n")
+        cards, _ = build.scan({"projects": [{"name": "Meadow", "path": "proj"}]}, self.root / "config.json")
+        self.assertEqual([c.errors for c in cards], [[], ["读取失败：不是 UTF-8 文本"]])
 
 
 if __name__ == "__main__":

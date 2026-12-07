@@ -110,7 +110,7 @@ tail -f ~/Library/Logs/soloco-board.log                                         
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 37 个测试（`test_build.py` 14 个、`test_serve.py` 23 个），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 45 个测试（`test_build.py` 22 个、`test_serve.py` 23 个），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded}/`，不要手改，改了生成脚本就重新生成。
 
 ### 截图对比（出处：`board/测试/截图对比/脚本/`、`board/开发说明-B04.md`）
@@ -152,8 +152,8 @@ python3 -B -m unittest discover -s board/测试
 
 ## 已知遗留
 
-- `parse_front_matter` 会把一行里第一个全角“：”换成半角，即使字段名后面用的是半角冒号。例如 `等你决定: 选A：还是B` 会显示成“选A:还是B”。（出处：`board/build.py` 的 `parse_front_matter`，`board/开发说明-B02.md` 已知风险）
-- 静态模式（`build.py`）碰到读不了的卡（无权限、非 UTF-8）会直接报错退出；只有服务模式会显示成“读取失败”。（同上）
+- 读卡时文件刚好被删，文案是系统英文原文“读取失败：No such file or directory”，没有中文化。（出处：`docs/reports/2026-12-08-B07-读卡两处修复/` 测试复核）
+- 服务模式打开没有读取权限的卡的原文（`/card`）返回 500（服务不崩，日志有 PermissionError），宜改成 403/404 并附说明。（同上）
 - 自启日志 `~/Library/Logs/soloco-board.log` 不轮转；端口被长期占用时每 30 秒写两行，会一直增长。
 - “真正重新登录后自动启动”没有实测，只验证过 `launchctl bootstrap` 加载时 `RunAtLoad` 生效。
 - 本机 Homebrew Python 的 `pyexpat` 和系统 `libexpat` 不匹配，导入 `plistlib` 等 XML 模块会报 `Symbol not found`，所以安装脚本手写 plist XML。修法：`brew reinstall python@3.15` 或升级。（出处：`board/开发说明-B02.md` 开机自启一节）

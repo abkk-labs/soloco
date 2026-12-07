@@ -94,10 +94,10 @@ def parse_front_matter(text: str) -> dict[str, str] | None:
     for line in lines[1:]:
         if line.strip() == "---":
             return fields
-        line = line.replace("：", ":", 1)
-        if ":" in line:
-            key, value = line.split(":", 1)
-            fields[key.strip()] = value.strip()
+        # 按最先出现的冒号（半角或全角都算）切开；值里的冒号原样保留
+        cut = min((i for i in (line.find(":"), line.find("：")) if i != -1), default=-1)
+        if cut != -1:
+            fields[line[:cut].strip()] = line[cut + 1:].strip()
     return None
 
 
@@ -886,7 +886,7 @@ if(t.getAttribute('data-act')==='more'){var f=t.closest('.fold');if(f)f.classLis
 
 
 def read_card_safe(path: Path, source: str = "") -> Card:
-    """读不了的卡（没权限、不是 UTF-8 等）记成“读取失败”，不抛异常。服务模式用，保证服务不崩。"""
+    """读不了的卡（没权限、不是 UTF-8 等）记成“读取失败”，不抛异常。静态模式和服务模式都用它，一张卡坏了不影响整张看板。"""
     try:
         return read_card(path, source)
     except UnicodeDecodeError:
@@ -898,9 +898,8 @@ def read_card_safe(path: Path, source: str = "") -> Card:
     return Card(path, {}, [f"读取失败：{reason}"], source=source)
 
 
-def scan(config: dict, config_path: Path, tolerant: bool = False) -> tuple[list[Card], list[Missing]]:
-    """按配置扫描所有项目目录，读出全部状态卡。tolerant=True 时单张卡读失败不抛异常（服务模式）。"""
-    reader = read_card_safe if tolerant else read_card
+def scan(config: dict, config_path: Path) -> tuple[list[Card], list[Missing]]:
+    """按配置扫描所有项目目录，读出全部状态卡。单张卡读失败记成“读取失败”，不抛异常（两种模式一致）。"""
     cards: list[Card] = []
     missing: list[Missing] = []
     for project in config.get("projects", []):
@@ -909,7 +908,7 @@ def scan(config: dict, config_path: Path, tolerant: bool = False) -> tuple[list[
         if not root.exists():
             missing.append(Missing(name, str(root)))
             continue
-        cards.extend(reader(p, name) for p in find_cards(root))
+        cards.extend(read_card_safe(p, name) for p in find_cards(root))
     # 同分时的先后：按任务文件夹名（日期-编号-名称，约等于创建顺序）
     cards.sort(key=lambda c: (c.path.parent.name, str(c.path)))
     return cards, missing
