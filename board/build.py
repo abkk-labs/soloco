@@ -744,7 +744,13 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
 
 
 def project_list(config: dict, good: list[Card], missing_names: set[str]) -> list[str]:
-    """项目筛选里的项目：按 config.json 的顺序；目录里读到状态卡就用卡上的「项目」，一张都没有就用配置里的项目名。"""
+    """项目筛选里的项目（不含“全部”，它由调用方固定放第一）。
+
+    收哪些名字：目录里读到状态卡就用卡上的「项目」，一张都没有就用配置里的项目名；目录不存在的配置项不收；
+    卡上写了配置里没有的项目名也收。
+    顺序：按名字字母顺序，不区分大小写（str.casefold）；折叠后相同的再按原文排，保证稳定。
+    非 ASCII 名字（如中文）不做拼音排序，按折叠后的 Unicode 码位排。与配置里的书写顺序无关。
+    """
     names: list[str] = []
     for project in config.get("projects", []):
         cfg_name = project.get("name", project.get("path", ""))
@@ -761,7 +767,7 @@ def project_list(config: dict, good: list[Card], missing_names: set[str]) -> lis
     for c in good:
         if c.fields["项目"] not in names:
             names.append(c.fields["项目"])
-    return names
+    return sorted(names, key=lambda n: (n.casefold(), n))
 
 
 def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, missing: list[Missing], *,

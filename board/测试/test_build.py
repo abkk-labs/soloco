@@ -146,6 +146,53 @@ class RenderTest(Base):
         self.assertIn("disabled", out)
 
 
+class ProjectOrderTest(Base):
+    """B13：项目筛选按名字字母顺序（不区分大小写），“全部”固定第一，与配置书写顺序无关。"""
+
+    def config(self, *names):
+        return {"stale_days": 3, "projects": [{"name": n, "path": str(self.root / n)} for n in names]}
+
+    def seg_names(self, out):
+        return re.findall(r'data-set="project" data-k="p\d+" title="([^"]*)"', out)
+
+    def test_config_order_does_not_matter(self):
+        # birch 小写开头：按码位会排在 Summit 后面，不区分大小写才排在前面
+        for order in (("Summit", "birch"), ("birch", "Summit")):
+            with self.subTest(order=order):
+                cards = [self.card(f"{n}/a", source=n, 项目=n) for n in order]
+                self.assertEqual(build.project_list(self.config(*order), cards, set()), ["birch", "Summit"])
+                out = self.render(cards, self.config(*order))
+                self.assertEqual(self.seg_names(out), ["全部", "birch", "Summit"])
+
+    def test_case_insensitive_and_stable(self):
+        cfg = self.config("Beta", "alpha", "Alpha", "ALPHA")
+        self.assertEqual(build.project_list(cfg, [], set()), ["ALPHA", "Alpha", "alpha", "Beta"])
+
+    def test_unconfigured_name_sorted_in(self):
+        cards = [
+            self.card("m/a", source="Summit", 项目="Summit"),
+            self.card("m/b", source="Birch", 项目="Birch"),
+            self.card("m/c", source="Summit", 项目="Marble"),  # 配置里没有的项目名
+        ]
+        out = self.render(cards, self.config("Summit", "Birch"))
+        self.assertEqual(self.seg_names(out), ["全部", "Birch", "Marble", "Summit"])
+
+    def test_non_ascii_by_code_point(self):
+        cfg = self.config("运维", "Meadow", "看板")
+        # 不做拼音排序：按码位，看(U+770B) < 运(U+8FD0)，ASCII 在前
+        self.assertEqual(build.project_list(cfg, [], set()), ["Meadow", "看板", "运维"])
+
+    def test_missing_dir_excluded(self):
+        self.assertEqual(build.project_list(self.config("Summit", "Birch"), [], {"Birch"}), ["Summit"])
+
+    def test_project_boards_follow_same_order(self):
+        cards = [self.card(f"{n}/a", source=n, 项目=n) for n in ("Summit", "Birch")]
+        main = self.render(cards, self.config("Summit", "Birch")).split('data-p="p0"', 1)[1].split("</main>", 1)[0]
+        board = main.split('class="v-project"', 1)[1]
+        titles = re.findall(r'<span title="([^"]*)" style="font-size:13px;font-weight:600;', board)
+        self.assertEqual(titles, ["Birch", "Summit"])
+
+
 class ArgsTest(unittest.TestCase):
     def test_defaults(self):
         a = build.parse_args([])
