@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics><meta name="design_doc_mode" content="canvas"><style>body{margin:0;background:#e8e8ed;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;color:#1d1d1f;-webkit-font-smoothing:antialiased}a{color:#007aff}a:hover{color:#0062cc}</style></helmet>
+<section id="t0" style="padding:44px 44px 28px;border-bottom:1px solid rgba(0,0,0,.08);">
+<div style="max-width:1120px;display:flex;flex-direction:column;gap:14px;">
+<div style="font:600 11px ui-monospace,Menlo,monospace;color:#6e6e73;letter-spacing:.04em;">SOLOCO 看板 · 卡片详情面板 · 设计稿 v1 · 2026-12-08</div>
+<h1 style="margin:0;font-size:28px;line-height:1.3;font-weight:700;">点开一张卡，几秒内看懂：在哪、什么状态、卡没卡、要不要我决定、最近发生了什么</h1>
+<div style="font-size:13px;line-height:1.75;color:#3a3a3c;max-width:980px;text-wrap:pretty;">只在服务模式下出现。推荐形态：<b>右侧抽屉</b>（≥ 900 宽时看板留在左侧可见，&lt; 900 时铺满）。面板从上到下：标题区（项目、任务全名、关闭）→ 要紧提示（等你决定 / 卡住 / 格式有误，有才显示）→ 6 个字段格 → 进展记录 → 同目录文件 → 文件位置。视觉全部沿用 <a href="SoloCo 进度看板 设计稿.dc.html">看板设计稿</a> 第 2 节的令牌，没有新增颜色。</div>
+</div>
+</section>
+
+<section id="t1" style="padding:36px 44px 32px;border-bottom:1px solid rgba(0,0,0,.08);">
+<div style="display:flex;align-items:baseline;gap:10px;margin:0 0 20px;"><a href="#t1" style="font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1d1d1f;color:#fff;border-radius:4px;text-decoration:none;">1</a><span style="font-size:15px;font-weight:600;">可交互 demo</span><span style="font-size:12px;color:#6e6e73;">切宽度、切状态、直接点看板上的卡；Esc / 关闭按钮 / 点遮罩关闭</span></div>
+<dc-import name="DetailDemo" width="1440" initial="normal" hint-size="1440px,1120px"></dc-import>
+</section>
+
+<section id="t2" style="padding:36px 44px 32px;border-bottom:1px solid rgba(0,0,0,.08);">
+<div style="display:flex;align-items:baseline;gap:10px;margin:0 0 20px;"><a href="#t2" style="font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1d1d1f;color:#fff;border-radius:4px;text-decoration:none;">2</a><span style="font-size:15px;font-weight:600;">形态比较</span></div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;max-width:1500px;">
+<sc-for list="{{ forms }}" as="f" hint-placeholder-count="3"><div style="background:#ffffff;border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:10px;box-shadow:{{ f.sh }};">
+<div style="display:flex;align-items:center;gap:8px;"><span style="font-size:15px;font-weight:600;">{{ f.name }}</span><sc-if value="{{ f.pick }}" hint-placeholder-val="{{ false }}"><span style="font-size:11px;font-weight:600;color:#ffffff;background:#007aff;border-radius:8px;padding:0 7px;line-height:18px;">推荐</span></sc-if></div>
+<div style="height:86px;border-radius:8px;background:#ebebef;position:relative;overflow:hidden;"><span style="position:absolute;left:8px;top:8px;right:8px;height:10px;border-radius:3px;background:#ffffff;"></span><span style="position:absolute;left:8px;top:24px;width:46%;bottom:8px;border-radius:4px;background:#f5f5f7;"></span><span style="position:absolute;top:{{ f.t }};right:{{ f.r }};bottom:{{ f.b }};left:{{ f.l }};border-radius:6px;background:#ffffff;box-shadow:0 0 0 .5px rgba(0,0,0,.16),0 4px 12px rgba(0,0,0,.10);"></span></div>
+<sc-for list="{{ f.rows }}" as="r" hint-placeholder-count="5"><div style="display:grid;grid-template-columns:86px minmax(0,1fr);gap:8px;font-size:12px;line-height:1.6;border-top:1px solid #f2f2f5;padding-top:6px;"><span style="color:#6e6e73;">{{ r.k }}</span><span style="color:{{ r.fg }};">{{ r.v }}</span></div></sc-for>
+</div></sc-for>
+</div>
+<div style="font-size:13px;line-height:1.75;color:#3a3a3c;max-width:1000px;margin-top:16px;text-wrap:pretty;"><b>结论</b>：用抽屉。kk 的动作是“看一眼就关”，抽屉不离开看板，滚动位置、视图、项目筛选、已完成范围不需要任何恢复逻辑；面板盖住看板右侧，左侧仍能对照当前列和其他卡。居中弹层正文行宽受限且完全挡住看板；单独页面要靠后退键并额外恢复位置，正是现在的问题。</div>
+</section>
+
+<section id="t3" style="padding:36px 44px 32px;border-bottom:1px solid rgba(0,0,0,.08);">
+<div style="display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;max-width:1500px;align-items:start;">
+<div style="display:flex;flex-direction:column;gap:14px;"><div style="display:flex;align-items:baseline;gap:10px;"><a href="#t3" style="font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1d1d1f;color:#fff;border-radius:4px;text-decoration:none;">3</a><span style="font-size:15px;font-weight:600;">各宽度的面板尺寸和排法</span></div>
+<div style="background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 0 0 .5px rgba(0,0,0,.08);display:grid;grid-template-columns:repeat(6,auto);font-size:12px;line-height:1.5;">
+<sc-for list="{{ wHead }}" as="h" hint-placeholder-count="6"><span style="padding:8px 10px;background:#f5f5f7;font-weight:600;color:#3a3a3c;">{{ h.t }}</span></sc-for>
+<sc-for list="{{ wCells }}" as="c" hint-placeholder-count="30"><span style="padding:8px 10px;border-top:1px solid #f2f2f5;color:{{ c.fg }};font-weight:{{ c.w }};font-variant-numeric:tabular-nums;">{{ c.t }}</span></sc-for>
+</div>
+<div style="font-size:12px;line-height:1.7;color:#3a3a3c;">面板始终占满视口高度，标题区固定在顶部，下面整体滚动。正文内容最大宽 620px，1920 下面板 640px 也不会出现过长的行。</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:14px;"><div style="display:flex;align-items:baseline;gap:10px;"><a href="#t3" style="font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1d1d1f;color:#fff;border-radius:4px;text-decoration:none;">4</a><span style="font-size:15px;font-weight:600;">用到的设计令牌（全部来自看板设计稿）</span></div>
+<div style="background:#ffffff;border-radius:12px;padding:6px 18px;box-shadow:0 0 0 .5px rgba(0,0,0,.08);">
+<sc-for list="{{ tokens }}" as="t" hint-placeholder-count="10"><div style="display:grid;grid-template-columns:86px minmax(0,1fr);gap:10px;padding:8px 0;border-top:{{ t.bt }};font-size:12px;line-height:1.6;"><span style="font-weight:600;">{{ t.k }}</span><span style="color:#3a3a3c;">{{ t.v }}</span></div></sc-for>
+</div></div>
+</div>
+</section>
+
+<section id="t5" style="padding:36px 44px 32px;border-bottom:1px solid rgba(0,0,0,.08);">
+<div style="display:flex;align-items:baseline;gap:10px;margin:0 0 20px;"><a href="#t5" style="font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1d1d1f;color:#fff;border-radius:4px;text-decoration:none;">5</a><span style="font-size:15px;font-weight:600;">组件清单及状态</span></div>
+<div style="background:#fff;border-radius:12px;padding:12px 22px;max-width:1500px;display:flex;flex-direction:column;box-shadow:0 0 0 .5px rgba(0,0,0,.08);">
+<sc-for list="{{ components }}" as="c" hint-placeholder-count="12"><div style="display:grid;grid-template-columns:130px minmax(0,1fr) minmax(0,1.3fr);gap:16px;padding:9px 0;border-top:{{ c.bt }};font-size:12px;line-height:1.6;"><span style="font-weight:600;font-size:13px;">{{ c.name }}</span><span style="color:#6e6e73;">{{ c.what }}</span><span style="color:#3a3a3c;">{{ c.states }}</span></div></sc-for>
+</div>
+</section>
+
+<section id="t6" style="padding:36px 44px 32px;border-bottom:1px solid rgba(0,0,0,.08);">
+<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;max-width:1500px;align-items:start;">
+<div style="display:flex;flex-direction:column;gap:14px;"><div style="display:flex;align-items:baseline;gap:10px;"><a href="#t6" style="font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1d1d1f;color:#fff;border-radius:4px;text-decoration:none;">6</a><span style="font-size:15px;font-weight:600;">实现清单（给工程师）</span></div>
+<div style="background:#fff;border-radius:12px;padding:6px 22px;display:flex;flex-direction:column;box-shadow:0 0 0 .5px rgba(0,0,0,.08);">
+<sc-for list="{{ impl }}" as="x" hint-placeholder-count="14"><div style="display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;padding:9px 0;border-top:{{ x.bt }};font-size:12px;line-height:1.7;color:#3a3a3c;"><span style="font:600 11px ui-monospace,Menlo,monospace;color:#aeaeb2;padding-top:2px;">{{ x.i }}</span><span><b style="color:#1d1d1f;">{{ x.h }}</b> {{ x.t }}</span></div></sc-for>
+</div></div>
+<div style="display:flex;flex-direction:column;gap:14px;"><div style="display:flex;align-items:baseline;gap:10px;"><a href="#t6" style="font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1d1d1f;color:#fff;border-radius:4px;text-decoration:none;">7</a><span style="font-size:15px;font-weight:600;">验收清单</span></div>
+<div style="background:#fff;border-radius:12px;padding:6px 22px;display:flex;flex-direction:column;box-shadow:0 0 0 .5px rgba(0,0,0,.08);">
+<sc-for list="{{ accept }}" as="x" hint-placeholder-count="18"><label style="display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px;padding:8px 0;border-top:{{ x.bt }};font-size:12px;line-height:1.6;color:#3a3a3c;cursor:pointer;"><input type="checkbox" style="margin:3px 0 0;accent-color:#007aff;"></input><span>{{ x.t }}</span></label></sc-for>
+</div></div>
+</div>
+</section>
+
+<section id="t8" style="padding:36px 44px 48px;">
+<div style="display:flex;align-items:baseline;gap:10px;margin:0 0 20px;"><a href="#t8" style="font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1d1d1f;color:#fff;border-radius:4px;text-decoration:none;">8</a><span style="font-size:15px;font-weight:600;">待确认问题 · 需要 kk 拍板</span><span style="font-size:12px;color:#6e6e73;">稿里都已按“稿里按”画</span></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;max-width:1500px;">
+<sc-for list="{{ questions }}" as="q" hint-placeholder-count="13"><div style="background:#fff;border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;box-shadow:{{ q.sh }};"><div style="display:flex;gap:8px;align-items:baseline;"><span style="font:600 11px ui-monospace,Menlo,monospace;color:{{ q.ic }};">{{ q.id }}</span><span style="font-size:13px;font-weight:600;">{{ q.q }}</span></div><div style="font-size:12px;line-height:1.65;color:#3a3a3c;text-wrap:pretty;"><span style="color:#8e8e93;">稿里按：</span>{{ q.a }}</div></div></sc-for>
+</div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+const bt=a=>a.map((x,i)=>({...x,i:i+1,bt:i?'1px solid #f2f2f5':'0'}));
+class Component extends DCLogic {
+  renderVals(){
+    const R=(k,v,bad)=>({k,v,fg:bad?'#d70015':'#3a3a3c'});
+    const rows=[['XL','≥ 1600','1920','640','左侧 1280 可见','3 列'],['L','1180–1599','1440','576（40%）','左侧 864 可见','3 列'],['L','1180–1599','1280','512（40%）','左侧 768 可见','2 列'],['M','900–1179','1024','480','左侧 544 可见','2 列'],['S','< 900','768','铺满 768','被盖住，无遮罩','3 列']];
+    const wCells=[];rows.forEach(r=>r.forEach((t,i)=>wCells.push({t,fg:i<1?'#1d1d1f':'#3a3a3c',w:i===0?'600':'400'})));
+    return{
+      forms:[
+        {name:'右侧抽屉',pick:true,sh:'0 0 0 2px #007aff',t:'0',r:'0',b:'0',l:'52%',rows:[R('对照看板','左侧仍可见，能对照同列的其他卡'),R('长正文','整高滚动，行宽 ≤ 620px'),R('768 宽','铺满，等同全屏面板'),R('回到原位','看板没动过，不需要恢复'),R('自动刷新','面板保持打开、重新读取（Q5）')]},
+        {name:'居中弹层',pick:false,sh:'0 0 0 .5px rgba(0,0,0,.08)',t:'14px',r:'22%',b:'10px',l:'22%',rows:[R('对照看板','被遮罩整体挡住',1),R('长正文','高度受限，滚动区更小'),R('768 宽','接近铺满，和抽屉差别不大'),R('回到原位','同抽屉，不需要恢复'),R('自动刷新','同抽屉')]},
+        {name:'单独页面',pick:false,sh:'0 0 0 .5px rgba(0,0,0,.08)',t:'0',r:'0',b:'0',l:'0',rows:[R('对照看板','看不到',1),R('长正文','最宽松'),R('768 宽','天然适配'),R('回到原位','要靠后退键，并把滚动位置、展开状态存起来再恢复',1),R('自动刷新','看板不在前台，回来时可能已刷新，位置更难保')]}
+      ],
+      wHead:['档','宽度','代表尺寸','面板宽','看板','字段格'].map(t=>({t})),wCells,
+      tokens:bt([
+        {k:'颜色',v:'中性 #ffffff / #f5f5f7 / #f2f2f5 / #e5e5ea；文字 #1d1d1f / #3a3a3c / #6e6e73 / #8e8e93 / #aeaeb2；琥珀 #ff9500 / #a14a00 / #c45a00 / #5c3200 / #fff5e6 / #ffd8a8；红 #ff3b30 / #d70015 / #b0000f / #fff0ef / #ffc9c5；蓝 #007aff / rgba(0,122,255,.08)。无新增。'},
+        {k:'字号',v:'15/600 任务名（Title）· 13/600 区块标题、提示标题 · 13/400 正文和待决原文 · 12 时间、文件、路径、按钮 · 11 字段标签。'},
+        {k:'间距',v:'面板左右 24（M 档 20）· 区块间 20 · 提示之间 8 · 字段格内 10×12 · 记录条目间 12 · 时间列 84 + 间距 12。'},
+        {k:'圆角',v:'关闭按钮、代码块 6 · 文件位置 8 · 提示、字段格组、文件列表 10。'},
+        {k:'阴影',v:'面板用 e2（0 0 0 .5px rgba(0,0,0,.16), 0 4px 12px rgba(0,0,0,.10)）；字段格组、文件列表用 e1 细边。'},
+        {k:'遮罩',v:'rgba(0,0,0,.09)，即看板设计稿里“按下”态的取值；768 下面板铺满，不加遮罩。'},
+        {k:'焦点环',v:'0 0 0 3px rgba(0,122,255,.35)。'},
+        {k:'图标',v:'状态圆环、档位信号条、员工首字头像、项目首字方块，和看板完全一致；关闭“×”和文件图标用 CSS 画。'},
+        {k:'动效',v:'打开：位移 16px → 0、透明度 0 → 1，180ms；遮罩淡入 160ms；关闭直接消失。尊重 prefers-reduced-motion（只淡入）。'},
+        {k:'暗夜',v:'跟随看板暗夜主题的对照表换色，结构不变。'}
+      ]),
+      components:bt([
+        {name:'抽屉',what:'右侧整高面板 + 遮罩；role=dialog、aria-modal',states:'打开中（动效）· 打开 · 768 铺满 · 关闭'},
+        {name:'标题区',what:'项目方块 + 项目名 · 关闭按钮 / 任务全名（15/600，自动换行）/ 更新提示',states:'普通 · 长任务名（换行显示全文）· 长项目名（单行省略，悬停看全）· 内容已更新'},
+        {name:'关闭按钮',what:'28×28，CSS 画的 ×，title“关闭（Esc）”',states:'默认 · 悬停 · 按下 · 焦点'},
+        {name:'要紧提示',what:'图标 + 标题 + 行内原因 / 原文；按“等你决定 → 卡住 → 格式有误”叠放，间距 8',states:'等你决定（琥珀，原文全文）· 卡住（红，一行原因）· 格式有误 / 读取失败（红，逐条错误）· 同时出现'},
+        {name:'字段格',what:'6 格：状态、当前环节、档位、返工次数、等你决定、更新时间',states:'正常 · 0 次返工弱化 · ≥ 2 次红色 + “达到卡住条件” · 等你决定“无”弱化 / “有，见上方” · 超过 3 天的相对时间变红 · 字段缺失（红“缺失”）· 取值不对（红原值 + 原因）· 未知（—）'},
+        {name:'进展记录',what:'时间列 + 内容；支持二级列表、行内代码、加粗、链接；标题、代码块按 Q8',states:'正常 · 超过 15 条出现“跳到最新 ↓” · 没有正文 · 长路径 / 长代码 / 长链接折行'},
+        {name:'文件原文',what:'缺少字段区时代替字段格和进展记录，等宽灰底',states:'只在“缺字段区”时出现'},
+        {name:'同目录文件',what:'文件图标 + 文件名 + 修改时间，只列出',states:'有文件 · 没有其他文件 · 长文件名省略（悬停看全）'},
+        {name:'文件位置',what:'相对路径（等宽，可换行）+ 复制完整路径',states:'默认 · 悬停显示完整路径 · 已复制（1.5 秒后复原）'},
+        {name:'加载骨架',what:'灰色占位条',states:'读取超过 150ms 才出现'},
+        {name:'整面板状态',what:'图标 + 标题 + 说明 + 文字按钮',states:'已被删除或移走（关闭面板）· 连不上本地服务（重试 / 关闭面板）'},
+        {name:'文字按钮',what:'跳到最新、复制完整路径、重试、关闭面板；沿用看板 2.2 B 类',states:'默认 · 悬停 · 按下 · 焦点'}
+      ]),
+      impl:bt([
+        {h:'打开方式。',t:'只在服务模式下给卡片的 <a> 绑定 click：普通左键点击和回车时 preventDefault 并打开面板；Cmd / Ctrl / Shift / 中键点击不拦截，保留新标签页打开原文（Q9）。等你决定、卡住、按环节看板、已完成、格式有误五处都走同一个入口。'},
+        {h:'读取。',t:'向本地服务请求该卡，服务返回解析后的字段、错误列表和正文原文。请求发出 150ms 内返回就直接渲染，否则先显示骨架，避免闪烁。404 → 已被删除或移走；网络错误 → 连不上本地服务。'},
+        {h:'焦点。',t:'打开后焦点移到关闭按钮；Tab / Shift+Tab 在面板内循环，不会跑到看板；Esc、关闭按钮、点遮罩都关闭；关闭后焦点回到打开它的那张卡（如果那张卡已不在页面上，回到 <main>）。'},
+        {h:'背后的看板。',t:'面板打开时给看板容器加 inert（或 aria-hidden + tabindex=-1）；看板本身不滚动、不改筛选，关闭后自然在原位。'},
+        {h:'自动刷新（Q5）。',t:'在 sessionStorage 记下当前打开的卡的路径。页面重新加载后，如果有这条记录就自动重新打开面板、重新读取，并在标题区下方显示“内容已更新”；返回 404 则显示“已被删除或移走”。关闭面板时清除记录。'},
+        {h:'换行与截断。',t:'任务名不截断，overflow-wrap:anywhere 自动换行；项目名单行省略，title 看全文；待决原文、错误原文、进展记录全部换行不截断；同目录文件名单行省略；文件位置换行显示。'},
+        {h:'Markdown 范围。',t:'只渲染：无序 / 有序列表（含二级）、`行内代码`、**加粗**、[链接](http/https)。标题显示成 13/600 小标题，``` 代码块显示成等宽灰底块，表格、图片等其他写法按原文显示。正文里的 HTML 一律转义，不执行（Q8）。'},
+        {h:'链接（Q11）。',t:'http / https 链接 target=_blank rel=noopener；相对链接（指向同目录文件）显示为普通文字；其他协议（file:、javascript: 等）不渲染成链接。'},
+        {h:'时间列。',t:'条目以“YYYY-MM-DD HH:MM：”开头时，把时间拆到左侧时间列，显示 MM-DD HH:MM，title 给完整时间；没有时间的条目左侧显示圆点或序号。'},
+        {h:'长记录。',t:'照原文顺序，打开时停在顶部。超过 15 条时在标题旁显示“跳到最新 ↓”，平滑滚到底部（Q10）。'},
+        {h:'等你决定不重复。',t:'待决原文只在顶部提示里出现一次；字段格里写“有，见上方”。已完成的任务即使字段里有待决内容，也不显示琥珀提示。'},
+        {h:'卡住和格式有误的计算。',t:'和看板用同一个函数：返工 ≥ 2 或超过 3 天（正好 3 天不算）且未完成。字段解析失败时不判断卡住。'},
+        {h:'复制路径。',t:'navigator.clipboard.writeText(完整路径)；在 127.0.0.1 下可用。失败时改为选中路径文字，提示“按 ⌘C 复制”。'},
+        {h:'离线与安全。',t:'不引入外部资源；正文、文件名、错误原文插入前都做 HTML 转义。'}
+      ]),
+      accept:bt([
+        {t:'1920 / 1440 / 1280 / 1024 / 768 下面板宽度符合第 3 节，没有横向滚动。'},
+        {t:'≥ 900 宽时看板在面板左侧可见；768 时面板铺满。'},
+        {t:'点击、回车都能打开；Cmd 点击、中键点击在新标签页打开原文。'},
+        {t:'打开后焦点在关闭按钮；Tab 不会离开面板；Esc、关闭按钮、点遮罩都能关闭；关闭后焦点回到原来的卡。'},
+        {t:'关闭后看板滚动位置、视图、项目筛选、已完成范围、列展开状态都和打开前一样。'},
+        {t:'长任务名完整显示；长项目名省略后悬停能看全。'},
+        {t:'等你决定的原文完整显示一次，不在面板里重复出现。'},
+        {t:'卡住原因与看板文字一致；两条都满足时用“ · ”连接。'},
+        {t:'格式有误逐条列出；缺失或出错的字段在字段格里标红。'},
+        {t:'缺少字段区的卡显示文件原文。'},
+        {t:'读取失败、已被删除、连不上服务三种情况都有一句话说明和下一步操作。'},
+        {t:'返工 0 次弱化、≥ 2 次红色；超过 3 天的相对时间变红。'},
+        {t:'40 条以上的记录可读：时间列对齐，长路径、长代码、长链接都会折行，“跳到最新”可用。'},
+        {t:'没有正文、没有同目录文件时有一句安静的说明。'},
+        {t:'正文里的 HTML 不执行；非 http(s) 链接不可点。'},
+        {t:'“复制完整路径”能复制，按钮短暂显示“已复制”。'},
+        {t:'自动刷新后面板仍打开，显示“内容已更新”；卡已不存在时切到“已被删除或移走”。'},
+        {t:'没有新颜色，没有项目色；断网可打开，没有外部请求。'}
+      ]),
+      questions:[
+        ['Q1','面板用什么形态？','右侧抽屉：≥ 1600 宽 640，1180–1599 宽占 40%，900–1179 宽 480，< 900 铺满（见第 2、3 节）。'],
+        ['Q2','同目录的其他文件能不能点开？','这一版只列文件名和修改时间，不可点，并注明“这一版只列出，不能打开”。'],
+        ['Q3','文件位置怎么显示？','相对项目目录的路径 + “复制完整路径”；悬停看完整路径。'],
+        ['Q4','要不要“在编辑器中打开 / 在访达中显示”？','不做，用复制完整路径代替。'],
+        ['Q5','面板开着时看板自动重新加载怎么办？','面板保持打开、重新读取，标题下显示“内容已更新”；卡不在了切到“已被删除或移走”。'],
+        ['Q6','地址栏要不要记录打开的卡？','不改地址栏，用 sessionStorage 记在当前标签页。'],
+        ['Q7','面板里能不能上一张 / 下一张？','不做。'],
+        ['Q8','约定范围外的 Markdown 怎么显示？','标题 → 加粗小标题；代码块 → 等宽灰底块；其他按原文；不执行 HTML。'],
+        ['Q9','Cmd 点击、中键点击怎么办？','保留浏览器默认，新标签页打开原文。'],
+        ['Q10','进展记录的顺序和初始位置？','原文顺序，停在顶部；超过 15 条显示“跳到最新 ↓”。'],
+        ['Q11','正文里的链接怎么打开？','http(s) 新标签页打开；相对链接显示为普通文字；其他协议不渲染成链接。'],
+        ['Q12（新增）','已完成的卡，字段里“等你决定”还写着内容时怎么办？','不显示琥珀提示，字段格照常写“有”；以“状态”为准。'],
+        ['Q13（新增）','面板打开时，看板上被点的那张卡要不要高亮？','这一版不加；看板被遮罩压暗，高亮意义不大。如果改成无遮罩的非模态抽屉，再加。']
+      ].map(([id,q,a],i)=>({id,q,a,ic:i>10?'#007aff':'#c45a00',sh:i>10?'0 0 0 1px rgba(0,122,255,.35)':'0 0 0 1px #ffd8a8'}))
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -66,6 +66,7 @@ python3 board/serve.py --config <路径>  # 同 build.py
   - `GET /`：看板页面。每次请求都重读配置和全部状态卡，改配置不用重启。
   - `GET /fingerprint`：状态卡指纹（纯文本）。页面在前台时每 30 秒问一次，变了才重新加载。
   - `GET /card?path=…`：某张 `状态.md` 的原文。只放行配置里项目目录下、文件名为 `状态.md` 的文件，路径先规范化再判断，其余一律 404。
+  - `GET /detail?path=…`：点卡片打开的详情面板要的数据（JSON：字段、卡住原因、格式错误、正文、同目录文件的名字和修改时间，不含文件内容）。放行规则同 `/card`。
 - 安全：Host 头不是 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求一律 403（防 DNS 重绑定）。原因：服务能读本机项目目录，不能让别的网页借浏览器读到。
 
 ### 配置分工（出处：`board/build.py` 的 `CONFIG_PATH`、`CONFIG_LOCAL_PATH` 和文件头注释，`.gitignore`）
@@ -110,7 +111,7 @@ tail -f ~/Library/Logs/soloco-board.log                                         
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 45 个测试（`test_build.py` 22 个、`test_serve.py` 23 个），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 67 个测试（`test_build.py` 24 个、`test_serve.py` 43 个；其中解析进展记录时间的 5 个要用 node 跑页面代码，本机没有 node 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded}/`，不要手改，改了生成脚本就重新生成。
 
 ### 截图对比（出处：`board/测试/截图对比/脚本/`、`board/开发说明-B04.md`）

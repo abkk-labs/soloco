@@ -73,6 +73,19 @@ class ValidationTest(Base):
         empty.write_text("\n", encoding="utf-8")
         self.assertEqual(build.read_card(empty).errors, ["文件为空"])
 
+    def test_field_errors_follow_errors(self):
+        # 详情面板标红用的字段 → 短原因，和 errors 在同一处写入
+        self.assertEqual(self.card("a", 档位="中等").field_errors, {"档位": "不在可选范围"})
+        self.assertEqual(self.card("b", 当前环节=None, 更新时间=None).field_errors, {"当前环节": "缺失", "更新时间": "缺失"})
+        self.assertEqual(self.card("c", 更新时间="12月6日").field_errors, {"更新时间": "格式不对"})
+        self.assertEqual(self.card("d", 状态="暂停", 返工次数="两次").field_errors, {"状态": "不在可选范围", "返工次数": "不是整数"})
+        self.assertEqual(self.card("e", 当前环节="前端").field_errors, {"当前环节": "不是岗位之一"})
+        self.assertEqual(self.card("f").field_errors, {})
+
+    def test_ago_text(self):
+        self.assertEqual([build.ago_text(m) for m in (0, 59, 60, 1439, 1440, 7200)],
+                         ["1 分钟前", "59 分钟前", "1 小时前", "23 小时前", "1 天前", "5 天前"])
+
     def test_stuck_rule_unchanged(self):
         # 返工 ≥ 2，或超过 stale_days 天未更新（天数 = 相差的整天数，向下取整；kk 拍板：正好 3 天不算）
         self.assertEqual(build.stuck_reasons(self.card("a", 返工次数="2"), NOW, 3), ["已返工 2 次"])

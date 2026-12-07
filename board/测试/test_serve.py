@@ -11,6 +11,8 @@ import http.client
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -96,7 +98,8 @@ class PageTest(ServeBase):
         static = self.static_html()
         norm_live = re.sub(r'href="/card\?path=[^"]*"', 'href="#"', live)
         norm_live = norm_live.replace("更新于 21:23 · 只读 · 自动刷新", "STAMP")
-        norm_live = re.sub(r"</div><script>\(function\(\)\{var FP=.*?</script></body>", "</div></body>", norm_live, flags=re.S)
+        norm_live = re.sub(r"</div><script>\(function\(\)\{\nvar CARDS=.*?</script></body>", "</div></body>", norm_live, flags=re.S)
+        norm_live = norm_live.replace(serve.PANEL_CSS + "</style>", "</style>", 1)
         norm_static = re.sub(r'href="file://[^"]*"', 'href="#"', static).replace("生成于 2026-12-07 21:23 · 只读 · 重新运行脚本刷新", "STAMP")
         self.assertEqual(norm_live, norm_static)
 
@@ -261,6 +264,235 @@ class CardTest(ServeBase):
         self.assertEqual(self.get(self.card_url(str(card)))[0], 200)
         self.write_config([])
         self.assert_404(self.card_url(str(card)))
+
+
+class DetailTest(ServeBase):
+    """GET /detail：详情面板的数据接口。"""
+
+    def url(self, raw: str) -> str:
+        return "/detail?path=" + quote(raw, safe="")
+
+    def detail(self, path: Path) -> dict:
+        status, headers, body = self.get(self.url(str(path)))
+        self.assertEqual(status, 200, path)
+        self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        return json.loads(body)
+
+    def test_normal_card(self):
+        card = self.proj / "2026-12-01-A01-甲" / "状态.md"
+        d = self.detail(card)
+        self.assertEqual(d["kind"], "ok")
+        self.assertEqual((d["p"], d["n"]), ("Meadow", "甲"))
+        self.assertEqual(d["fields"]["更新时间"], "2026-12-07 10:00")
+        self.assertEqual(d["fieldErr"], {})
+        self.assertEqual(d["errors"], [])
+        self.assertEqual((d["stuck"], d["done"], d["stale"]), ("", False, False))
+        self.assertEqual(d["ago"], "11 小时前")
+        self.assertEqual(d["body"], "正文")
+        self.assertEqual(d["rel"], "2026-12-01-A01-甲/状态.md")
+        self.assertEqual(d["full"], str(card))
+        self.assertEqual(d["now"], "21:23")
+
+    def test_sibling_files_names_and_mtime_only(self):
+        folder = self.proj / "2026-12-01-A01-甲"
+        os.utime(folder / "开发说明.md", (datetime(2026, 12, 5, 11, 0).timestamp(),) * 2)
+        (folder / "任务包.md").write_text("TOP-SECRET-CONTENT", encoding="utf-8")
+        os.utime(folder / "任务包.md", (datetime(2026, 12, 1, 10, 20).timestamp(),) * 2)
+        (folder / ".DS_Store").write_bytes(b"x")
+        (folder / "子目录").mkdir()
+        (folder / "链接.md").symlink_to(self.outside / "secret.txt")
+        status, _, body = self.get(self.url(str(folder / "状态.md")))
+        self.assertEqual(status, 200)
+        self.assertNotIn(b"TOP-SECRET-CONTENT", body)
+        self.assertNotIn(b"secret", body)
+        d = json.loads(body)
+        self.assertEqual(d["files"], [{"name": "任务包.md", "mt": "12-01 10:20"}, {"name": "开发说明.md", "mt": "12-05 11:00"}])
+        self.assertEqual(self.detail(self.proj / "2026-12-02-A02-乙" / "状态.md")["files"], [])
+
+    def test_stuck_and_wait_use_board_rules(self):
+        path = self.write_card("2026-12-03-A03-丙", 任务="丙", 状态="返工中", 返工次数="2", 更新时间="2026-12-02 09:30")
+        d = self.detail(path)
+        card = build.read_card(path)
+        self.assertEqual(d["stuck"], " · ".join(build.stuck_reasons(card, NOW, 3)))
+        self.assertEqual(d["stuck"], "已返工 2 次 · 5 天没更新")
+        self.assertTrue(d["stale"])
+        self.assertEqual(d["ago"], "5 天前")
+        # 正好 3 天不算卡住；已完成不算卡住
+        self.assertEqual(self.detail(self.write_card("x1", 更新时间="2026-12-04 21:23"))["stuck"], "")
+        done = self.detail(self.write_card("x2", 状态="已完成", 返工次数="3", 更新时间="2026-11-01 10:00", 等你决定="还写着"))
+        self.assertEqual((done["stuck"], done["done"], done["stale"]), ("", True, False))
+        self.assertEqual(done["fields"]["等你决定"], "还写着")
+
+    def test_format_errors_same_as_board(self):
+        path = self.write_card("2026-12-04-A04-错", 状态="做完了", 返工次数="两次", 档位="中等")
+        d = self.detail(path)
+        self.assertEqual(d["kind"], "ok")
+        self.assertEqual(d["errors"], build.read_card(path).errors)
+        self.assertEqual(d["fieldErr"], {"状态": "不在可选范围", "返工次数": "不是整数", "档位": "不在可选范围"})
+        self.assertEqual(d["stuck"], "")
+        # 缺字段
+        path.write_text("---\n项目: Meadow\n任务: 错\n当前环节: 工程师\n状态: 进行中\n返工次数: 2\n等你决定: 无\n---\n\n- 记录\n", encoding="utf-8")
+        d = self.detail(path)
+        self.assertEqual(d["errors"], ["缺少字段：档位、更新时间"])
+        self.assertEqual(d["fieldErr"], {"档位": "缺失", "更新时间": "缺失"})
+        self.assertEqual((d["stuck"], d["ago"]), ("", ""))
+        self.assertEqual(d["body"], "- 记录")
+
+    def test_no_front_matter_returns_raw(self):
+        path = self.proj / "2026-12-05-A05-原文" / "状态.md"
+        path.parent.mkdir()
+        path.write_text("项目: Birch\n档位 中\n", encoding="utf-8")
+        (path.parent / "任务包.md").write_text("x", encoding="utf-8")
+        d = self.detail(path)
+        self.assertEqual(d["kind"], "raw")
+        self.assertEqual(d["raw"], "项目: Birch\n档位 中\n")
+        self.assertEqual(d["errors"], ["开头缺少 --- 包住的字段区"])
+        self.assertEqual((d["p"], d["n"]), ("Meadow", "2026-12-05-A05-原文"))  # 项目用配置名，任务用文件夹名
+        self.assertEqual([f["name"] for f in d["files"]], ["任务包.md"])
+        path.write_text("", encoding="utf-8")
+        d = self.detail(path)
+        self.assertEqual((d["kind"], d["raw"], d["errors"]), ("raw", "", ["文件为空"]))
+
+    def test_read_failure(self):
+        path = self.proj / "2026-12-06-A06-坏" / "状态.md"
+        path.parent.mkdir()
+        path.write_bytes(b"\xff\xfe\x00---\n")
+        (path.parent / "任务包.md").write_text("x", encoding="utf-8")
+        d = self.detail(path)
+        self.assertEqual(d["kind"], "readfail")
+        self.assertEqual(d["errors"], ["读取失败：不是 UTF-8 文本"])
+        self.assertEqual((d["files"], d["body"], d["raw"]), ([], "", ""))
+
+    def test_deleted_card_is_404(self):
+        path = self.write_card("2026-12-07-A07-删")
+        self.assertEqual(self.get(self.url(str(path)))[0], 200)
+        path.unlink()
+        self.assertEqual(self.get(self.url(str(path)))[0], 404)
+
+    def test_same_allow_rules_as_card(self):
+        card = self.proj / "2026-12-01-A01-甲" / "状态.md"
+        bad = [
+            self.url(str(self.proj) + "/../outside/状态.md"),
+            self.url(str(card.parent) + "/../../outside/状态.md"),
+            self.url("/etc/passwd"), self.url(str(self.outside / "状态.md")), self.url(str(self.config_path)),
+            self.url("proj/2026-12-01-A01-甲/状态.md"), self.url("../outside/状态.md"),
+            "/detail?path=" + quote(quote(str(card), safe=""), safe=""),
+            "/detail?path=" + quote(str(self.proj), safe="") + "%2f%2e%2e%2foutside%2f%E7%8A%B6%E6%80%81.md",
+            "/detail?path=" + quote(str(card), safe="") + "%00",
+            self.url(str(card.parent / "开发说明.md")), self.url(str(card.parent)),
+            "/detail", "/detail?path=", self.url(str(card)) + "&path=" + quote(str(card), safe=""),
+        ]
+        evil = self.proj / "2026-12-08-A08-链接" / "状态.md"
+        evil.parent.mkdir()
+        evil.symlink_to(self.outside / "状态.md")
+        bad.append(self.url(str(evil)))
+        (self.proj / "link-out").symlink_to(self.outside, target_is_directory=True)
+        bad.append(self.url(str(self.proj / "link-out" / "状态.md")))
+        for path in bad:
+            status, _, body = self.get(path)
+            self.assertEqual(status, 404, path)
+            self.assertNotIn(b"secret", body)
+            self.assertNotIn("外面".encode(), body)
+        self.assertEqual(self.get(self.url(str(card)), host="evil.example")[0], 403)
+        self.assertEqual(self.get(self.url(str(card)), host=f"evil.example:{self.port}")[0], 403)
+        self.assertEqual(self.get(self.url(str(card)), host=f"localhost:{self.port}")[0], 200)
+
+    def test_read_only(self):
+        card = self.proj / "2026-12-01-A01-甲" / "状态.md"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("POST", self.url(str(card)), body=b"x")
+        self.assertEqual(conn.getresponse().status, 501)
+        conn.close()
+
+
+class PanelPageTest(ServeBase):
+    def test_page_has_panel_and_card_map(self):
+        page = self.get("/")[2].decode()
+        self.assertIn(".dp-dr{", page)
+        self.assertIn("var CARDS=", page)
+        card = self.proj / "2026-12-01-A01-甲" / "状态.md"
+        cards = json.loads(re.search(r"var CARDS=(\{.*?\}),PI=", page).group(1))
+        self.assertEqual(cards[str(card)], ["Meadow", "甲", "2026-12-01-A01-甲/状态.md"])
+
+    def test_card_map_cannot_break_out_of_script(self):
+        self.write_card("2026-12-09-A09-坏名", 任务="</script><img src=x onerror=alert(1)>")
+        page = self.get("/")[2].decode()
+        self.assertNotIn("</script><img", page)
+        self.assertIn("\\u003c/script\\u003e", page)
+
+    def test_body_children_do_not_shrink(self):
+        # 返工 1：正文滚动区是 column flex + overflow:auto，子项（字段格、文件列表）带 overflow:hidden，
+        # 不禁止收缩会被压扁。正文容器必须带 dp-bd，且 .dp-bd 的直接子项 flex-shrink:0
+        self.assertIn(".dp-bd>*{flex-shrink:0}", serve.PANEL_CSS)
+        self.assertIn("{cls:'dp-px dp-bd'}", serve.PANEL_SCRIPT)
+        page = self.get("/")[2].decode()
+        self.assertIn(".dp-bd>*{flex-shrink:0}", page)
+
+    def test_done_card_rework_not_red(self):
+        self.assertIn("hot=rw>=2&&!d.done", serve.PANEL_SCRIPT)
+
+    def test_no_external_resources(self):
+        page = self.get("/")[2].decode()
+        self.assertIsNone(re.search(r"<(script|img|iframe)[^>]*\ssrc=", page))
+        self.assertEqual(page.count("<link"), 1)
+        self.assertIsNone(re.search(r"url\(\s*['\"]?https?:", page))
+        self.assertNotIn("@import", page)
+
+    def test_static_mode_has_no_panel(self):
+        static = self.static_html()
+        self.assertNotIn("dp-dr", static)
+        self.assertNotIn("/detail", static)
+
+
+class LogTimeTest(unittest.TestCase):
+    """返工 1：进展记录时间列的识别。直接取 PANEL_SCRIPT 里 /*MD-BEGIN*/…/*MD-END*/ 的源码用 node 跑，不另写一份；本机没有 node 时跳过。"""
+
+    def run_js(self, bodies: list[str]) -> list:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("本机没有 node，跳过前端解析测试")
+        src = serve.PANEL_SCRIPT.split("/*MD-BEGIN*/", 1)[1].split("/*MD-END*/", 1)[0]
+        code = src + "\nprocess.stdout.write(JSON.stringify(" + json.dumps(bodies, ensure_ascii=False) + ".map(function(b){return parseMd(b).filter(function(x){return x.item}).map(function(x){return [x.time,x.full,x.t,x.mark,x.ordered]})})))"
+        out = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_six_forms(self):
+        got = self.run_js([
+            "- 12-08 01:19：甲", "- 12-08：乙", "- 来源：丙", "- 2026-12-08：丁", "- 2026-12-08 09:00：戊", "1. 己",
+        ])
+        self.assertEqual([g[0] for g in got], [
+            ["12-08 01:19", "12-08 01:19", "甲", "•", False],
+            ["12-08", "12-08", "乙", "•", False],
+            ["", "", "来源：丙", "•", False],
+            ["12-08", "2026-12-08", "丁", "•", False],
+            ["12-08 09:00", "2026-12-08 09:00", "戊", "•", False],
+            ["", "", "己", "1.", True],
+        ])
+
+    def test_colon_variants(self):
+        got = self.run_js(["- 12-08 01:19 ： 甲\n- 12-08:乙\n- 2026-12-08  09:00 : 丙"])[0]
+        self.assertEqual([(g[0], g[2]) for g in got], [("12-08 01:19", "甲"), ("12-08", "乙"), ("12-08 09:00", "丙")])
+
+    def test_not_time(self):
+        got = self.run_js(["- 12-08 开会\n- 13-45：甲\n- 99-99：乙\n- 12-00：丙\n- 12-08 25:00：丁\n- 2026-13-01：戊\n- 12-8：己"])[0]
+        self.assertEqual([g[0] for g in got], [""] * 7)
+        self.assertEqual(got[0][2], "12-08 开会")
+        self.assertEqual(got[1][2], "13-45：甲")
+
+    def test_mixed_and_none(self):
+        mixed, none = self.run_js(["- 来源：kk\n- 12-08 01:19：派活\n1. 第一步", "- 普通文字\n1. 第一步\n2. 第二步"])
+        self.assertEqual([g[0] for g in mixed], ["", "12-08 01:19", ""])
+        self.assertEqual([g[0] for g in none], ["", "", ""])
+        self.assertEqual([g[3] for g in none], ["•", "1.", "2."])
+
+    def test_layout_rules_in_script(self):
+        # 有时间：84px 时间列、没时间的格留空；全无时间：不要时间列，圆点 / 序号只占自己的宽度
+        self.assertIn("var timed=blocks.some(function(b){return b.item&&b.time;});", serve.PANEL_SCRIPT)
+        self.assertIn("(timed?'84px':'auto')", serve.PANEL_SCRIPT)
+        self.assertIn("(timed&&b.ordered?[b.mark+' ']:[])", serve.PANEL_SCRIPT)
 
 
 class ArgsTest(unittest.TestCase):

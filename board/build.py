@@ -54,6 +54,7 @@ class Card:
     updated: datetime | None = None
     rework: int = 0
     source: str = ""  # config.json 里的项目名（这张卡从哪个项目目录读到的）
+    field_errors: dict[str, str] = field(default_factory=dict)  # 字段 → 短原因（详情面板标红用），和 errors 同时写入
 
     @property
     def done(self) -> bool:
@@ -109,26 +110,33 @@ def read_card(path: Path, source: str = "") -> Card:
     if fields is None:
         return Card(path, {}, ["开头缺少 --- 包住的字段区"], source=source)
     card = Card(path, fields, source=source)
+    fe = card.field_errors
     missing = [key for key in REQUIRED if not fields.get(key)]
     if missing:
         card.errors.append(f"缺少字段：{'、'.join(missing)}")
+        fe.update((key, "缺失") for key in missing)
     tier, stage, status = fields.get("档位"), fields.get("当前环节"), fields.get("状态")
     if tier and tier not in TIERS:
         card.errors.append(f"档位 写成了「{tier}」，应为 {' / '.join(TIERS)}")
+        fe["档位"] = "不在可选范围"
     if stage and stage not in STAGES:
         card.errors.append(f"当前环节「{stage}」不是 {len(STAGES)} 个岗位之一")
+        fe["当前环节"] = "不是岗位之一"
     if status and status not in STATUSES:
         card.errors.append(f"状态 取值「{status}」不在可选范围内")
+        fe["状态"] = "不在可选范围"
     if fields.get("返工次数"):
         try:
             card.rework = int(fields["返工次数"])
         except ValueError:
             card.errors.append(f"返工次数 不是整数：「{fields['返工次数']}」")
+            fe["返工次数"] = "不是整数"
     if fields.get("更新时间"):
         try:
             card.updated = datetime.strptime(fields["更新时间"], TIME_FORMAT)
         except ValueError:
             card.errors.append(f"更新时间 格式不对：「{fields['更新时间']}」，应为 YYYY-MM-DD HH:MM")
+            fe["更新时间"] = "格式不对"
     return card
 
 
@@ -233,11 +241,16 @@ class Task:
 
     @property
     def ago(self) -> str:
-        if self.days >= 1:
-            return f"{self.days} 天前"
-        if self.mins >= 60:
-            return f"{self.mins // 60} 小时前"
-        return f"{max(self.mins, 1)} 分钟前"
+        return ago_text(self.mins)
+
+
+def ago_text(mins: int) -> str:
+    """相对时间文字（看板卡片和详情面板共用）：mins = 距更新时间的分钟数。"""
+    if mins >= 1440:
+        return f"{mins // 1440} 天前"
+    if mins >= 60:
+        return f"{mins // 60} 小时前"
+    return f"{max(mins, 1)} 分钟前"
 
 
 def make_task(card: Card, now: datetime, stale_days: int, initials: dict[str, str],
@@ -752,10 +765,12 @@ def project_list(config: dict, good: list[Card], missing_names: set[str]) -> lis
 
 
 def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, missing: list[Missing], *,
-           link: Callable[[Path], str] = file_href, stamp: str | None = None, extra_script: str = "") -> str:
+           link: Callable[[Path], str] = file_href, stamp: str | None = None, extra_script: str = "",
+           extra_css: str = "") -> str:
     """生成整页 HTML。默认参数就是静态模式（输出与 B01 逐字节一致）。
 
-    服务模式（serve.py）传入：link = 状态卡链接，stamp = 顶部那行小字，extra_script = 追加在页尾的脚本。
+    服务模式（serve.py）传入：link = 状态卡链接，stamp = 顶部那行小字，extra_script = 追加在页尾的脚本，
+    extra_css = 追加在样式表末尾的规则（详情面板）。
     """
     if stamp is None:
         stamp = f"生成于 {now.strftime(TIME_FORMAT)} · 只读 · 重新运行脚本刷新"
@@ -821,7 +836,7 @@ def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, miss
         + [f'body[data-project="{k}"] .seg[data-set="project"][data-k="{k}"]' for k in keys.values()]
         + [f'body[data-range="{r}"] .seg[data-set="range"][data-k="{r}"]' for r in ("10", "7d", "today")]
     )
-    css = CSS + pv_rules + sel_rules + "{background:#ffffff;color:#1d1d1f;box-shadow:0 1px 2px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.06)}"
+    css = CSS + pv_rules + sel_rules + "{background:#ffffff;color:#1d1d1f;box-shadow:0 1px 2px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.06)}" + extra_css
     name_map = json.dumps({name: key for name, key in keys.items()}, ensure_ascii=True)
     name_map = name_map.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     script = SCRIPT.replace("__MAP__", name_map).replace("__KEY__", STORAGE_KEY)

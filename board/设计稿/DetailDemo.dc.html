@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<div style="display:inline-flex;flex-direction:column;gap:14px;font:13px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Helvetica Neue',sans-serif;color:#1d1d1f;-webkit-font-smoothing:antialiased;">
+<div style="display:flex;flex-direction:column;gap:10px;background:#ffffff;border-radius:12px;padding:12px 14px;box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05);max-width:1280px;">
+<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><span style="font-size:12px;font-weight:600;width:40px;">宽度</span>
+<div style="display:inline-flex;padding:2px;border-radius:7px;background:rgba(118,118,128,.12);gap:2px;">
+<sc-for list="{{ widthOpts }}" as="o" hint-placeholder-count="5"><button onClick="{{ o.onClick }}" style="appearance:none;border:0;height:22px;padding:0 12px;border-radius:5px;font:inherit;font-size:12px;font-weight:500;cursor:pointer;background:{{ o.bg }};color:{{ o.fg }};box-shadow:{{ o.sh }};font-variant-numeric:tabular-nums;">{{ o.label }}</button></sc-for>
+</div><span style="font-size:12px;color:#6e6e73;font-variant-numeric:tabular-nums;">{{ sizeNote }}</span></div>
+<sc-for list="{{ groups }}" as="g" hint-placeholder-count="5"><div style="display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;"><span style="font-size:12px;font-weight:600;width:40px;padding-top:3px;">{{ g.name }}</span><div style="display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0;">
+<sc-for list="{{ g.items }}" as="c" hint-placeholder-count="4"><button onClick="{{ c.onClick }}" style="appearance:none;border:0;height:24px;padding:0 10px;border-radius:12px;font:inherit;font-size:12px;font-weight:500;cursor:pointer;background:{{ c.bg }};color:{{ c.fg }};box-shadow:{{ c.sh }};" style-hover="filter:brightness(.97);" style-focus="outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.35);">{{ c.label }}</button></sc-for>
+</div></div></sc-for>
+<div style="font-size:11px;color:#8e8e93;">也可以直接点看板上的任意卡片或行（键盘聚焦后按回车也行）；Esc、关闭按钮、点遮罩都能关闭，焦点回到刚才点的位置。</div>
+</div>
+
+<div style="position:relative;width:{{ wpx }};height:{{ hpx }};border-radius:12px;overflow:hidden;box-shadow:0 0 0 .5px rgba(0,0,0,.12),0 8px 24px rgba(0,0,0,.08);background:#f5f5f7;">
+<div style="position:absolute;inset:0;overflow:auto;">
+<dc-import name="Board" scenario="normal" width="{{ W }}" uid="dd" project-map="{{ pmap }}" on-open="{{ onBoardOpen }}" hint-size="100%,1100px"></dc-import>
+</div>
+<sc-if value="{{ isOpen }}" hint-placeholder-val="{{ false }}">
+<div onClick="{{ close }}" style="position:absolute;inset:0;background:{{ scrim }};transition:background .16s ease;"></div>
+<div ref="{{ drawerRef }}" role="dialog" aria-modal="true" aria-label="{{ v.n }}" onKeyDown="{{ onKey }}" style="position:absolute;top:0;right:0;bottom:0;width:{{ pwpx }};background:#ffffff;box-shadow:0 0 0 .5px rgba(0,0,0,.16),0 4px 12px rgba(0,0,0,.10);display:flex;flex-direction:column;transform:{{ dTr }};opacity:{{ dOp }};transition:transform .18s cubic-bezier(.2,.8,.2,1),opacity .14s ease;">
+
+<div style="flex:none;padding:14px {{ px }} 14px;border-bottom:1px solid #f2f2f5;display:flex;flex-direction:column;gap:8px;">
+<div style="display:flex;align-items:center;gap:8px;min-height:28px;">
+<span title="{{ v.p }}" style="display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:12px;color:#6e6e73;"><span style="width:16px;height:16px;border-radius:4px;background:#e5e5ea;color:#3a3a3c;font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{{ v.pi }}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{{ v.p }}</span></span>
+<span style="flex:1;"></span>
+<button ref="{{ closeRef }}" onClick="{{ close }}" aria-label="关闭" title="关闭（Esc）" style="appearance:none;border:0;background:transparent;width:28px;height:28px;border-radius:6px;position:relative;cursor:pointer;flex:none;" style-hover="background:rgba(0,0,0,.05);" style-active="background:rgba(0,0,0,.09);" style-focus="outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.35);"><span style="position:absolute;left:8px;top:13px;width:12px;height:1.5px;border-radius:1px;background:#3a3a3c;transform:rotate(45deg);"></span><span style="position:absolute;left:8px;top:13px;width:12px;height:1.5px;border-radius:1px;background:#3a3a3c;transform:rotate(-45deg);"></span></button>
+</div>
+<h2 style="margin:0;font-size:15px;line-height:1.4;font-weight:600;overflow-wrap:anywhere;text-wrap:pretty;">{{ v.n }}</h2>
+<sc-if value="{{ v.updated }}" hint-placeholder-val="{{ false }}"><div style="display:flex;align-items:center;gap:6px;font-size:12px;color:#0062cc;background:rgba(0,122,255,.08);border-radius:6px;padding:4px 8px;align-self:flex-start;"><span style="width:6px;height:6px;border-radius:50%;background:#007aff;"></span>内容已更新 · 21:23 重新读取</div></sc-if>
+</div>
+
+<div ref="{{ bodyRef }}" style="flex:1;overflow:auto;padding:16px {{ px }} 28px;display:flex;flex-direction:column;gap:20px;">
+
+<sc-if value="{{ v.isLoading }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;gap:10px;">
+<span style="width:100%;height:58px;border-radius:10px;background:#f2f2f5;"></span>
+<span style="width:96px;height:12px;border-radius:4px;background:#f2f2f5;margin-top:10px;"></span>
+<span style="width:92%;height:10px;border-radius:4px;background:#f2f2f5;"></span>
+<span style="width:84%;height:10px;border-radius:4px;background:#f2f2f5;"></span>
+<span style="width:88%;height:10px;border-radius:4px;background:#f2f2f5;"></span>
+<span style="font-size:11px;color:#aeaeb2;margin-top:6px;">读取超过 150ms 才显示这层骨架；更快时直接出内容，避免闪一下。</span>
+</div></sc-if>
+
+<sc-if value="{{ v.isState }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:12px 0;">
+<span style="width:28px;height:28px;border-radius:50%;background:{{ v.stIc }};color:#ffffff;font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;">{{ v.stGlyph }}</span>
+<div style="font-size:15px;font-weight:600;margin-top:4px;">{{ v.stTitle }}</div>
+<div style="font-size:13px;line-height:1.6;color:#3a3a3c;max-width:440px;text-wrap:pretty;">{{ v.stText }}</div>
+<div style="display:flex;gap:4px;margin-top:4px;margin-left:-6px;">
+<sc-if value="{{ v.stRetry }}" hint-placeholder-val="{{ false }}"><button onClick="{{ retry }}" style="appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font:inherit;font-size:12px;font-weight:500;color:#007aff;cursor:pointer;" style-hover="background:rgba(0,122,255,.08);" style-focus="outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.35);">重试</button></sc-if>
+<button onClick="{{ close }}" style="appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font:inherit;font-size:12px;font-weight:500;color:#007aff;cursor:pointer;" style-hover="background:rgba(0,122,255,.08);" style-focus="outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.35);">关闭面板</button>
+</div>
+</div></sc-if>
+
+<sc-if value="{{ v.hasAlerts }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;gap:8px;">
+<sc-for list="{{ v.alerts }}" as="a" hint-placeholder-count="1"><div style="border-radius:10px;background:{{ a.bg }};box-shadow:0 0 0 1px {{ a.bd }};padding:10px 12px;display:flex;flex-direction:column;gap:6px;">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span style="width:16px;height:16px;border-radius:{{ a.ir }};background:{{ a.ic }};color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">!</span><span style="font-size:13px;font-weight:600;color:{{ a.tc }};">{{ a.title }}</span><span style="font-size:13px;font-weight:600;color:{{ a.sc }};">{{ a.inline }}</span></div>
+<sc-if value="{{ a.hasText }}" hint-placeholder-val="{{ false }}"><div style="font-size:13px;line-height:1.6;color:{{ a.xc }};padding-left:24px;text-wrap:pretty;overflow-wrap:anywhere;">{{ a.text }}</div></sc-if>
+<sc-if value="{{ a.hasLines }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;gap:4px;padding-left:24px;"><sc-for list="{{ a.lines }}" as="l" hint-placeholder-count="1"><span style="font-size:12px;line-height:1.5;color:#d70015;overflow-wrap:anywhere;">{{ l.t }}</span></sc-for></div></sc-if>
+</div></sc-for>
+</div></sc-if>
+
+<sc-if value="{{ v.showFields }}" hint-placeholder-val="{{ false }}"><div style="display:grid;grid-template-columns:{{ fieldCols }};gap:1px;background:#f2f2f5;border-radius:10px;overflow:hidden;box-shadow:0 0 0 .5px rgba(0,0,0,.08);">
+<sc-for list="{{ v.cells }}" as="c" hint-placeholder-count="6"><div style="background:#ffffff;padding:10px 12px;display:flex;flex-direction:column;gap:4px;min-width:0;">
+<span style="font-size:11px;color:#8e8e93;">{{ c.label }}</span>
+<span style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:{{ c.fw }};color:{{ c.fg }};min-width:0;">
+<sc-if value="{{ c.ring }}" hint-placeholder-val="{{ false }}"><span style="width:14px;height:14px;border-radius:50%;border:1.5px {{ c.iDash }} {{ c.iC }};box-sizing:border-box;padding:2px;flex:none;"><span style="display:block;width:100%;height:100%;border-radius:50%;background:conic-gradient({{ c.iC }} {{ c.iP }}, transparent 0);"></span></span></sc-if>
+<sc-if value="{{ c.av }}" hint-placeholder-val="{{ false }}"><span style="width:18px;height:18px;border-radius:50%;background:#ffffff;box-shadow:0 0 0 .5px rgba(0,0,0,.2);color:#3a3a3c;font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{{ c.ri }}</span></sc-if>
+<sc-if value="{{ c.bars }}" hint-placeholder-val="{{ false }}"><span style="flex:none;display:flex;align-items:flex-end;gap:1.5px;height:10px;"><span style="width:3px;height:4px;border-radius:1px;background:{{ c.b1 }};"></span><span style="width:3px;height:7px;border-radius:1px;background:{{ c.b2 }};"></span><span style="width:3px;height:10px;border-radius:1px;background:{{ c.b3 }};"></span></span></sc-if>
+<span style="overflow-wrap:anywhere;font-variant-numeric:tabular-nums;">{{ c.text }}</span>
+</span>
+<sc-if value="{{ c.hasSub }}" hint-placeholder-val="{{ false }}"><span style="font-size:11px;color:{{ c.subFg }};font-variant-numeric:tabular-nums;">{{ c.sub }}</span></sc-if>
+</div></sc-for>
+</div></sc-if>
+
+<sc-if value="{{ v.isRaw }}" hint-placeholder-val="{{ false }}"><section style="display:flex;flex-direction:column;gap:8px;">
+<div style="display:flex;align-items:baseline;gap:8px;"><span style="font-size:13px;font-weight:600;">文件原文</span><span style="font-size:12px;color:#8e8e93;">解析不出字段，按原样显示</span></div>
+<pre style="margin:0;padding:10px 12px;background:#f5f5f7;border-radius:8px;font:12px/1.6 ui-monospace,'SF Mono',Menlo,monospace;color:#3a3a3c;white-space:pre-wrap;overflow-wrap:anywhere;">{{ v.raw }}</pre>
+</section></sc-if>
+
+<sc-if value="{{ v.showLog }}" hint-placeholder-val="{{ false }}"><section style="display:flex;flex-direction:column;gap:10px;">
+<div style="display:flex;align-items:center;gap:8px;"><span style="font-size:13px;font-weight:600;">进展记录</span><span style="font-size:12px;color:#8e8e93;font-variant-numeric:tabular-nums;">{{ v.logCount }}</span><span style="flex:1;"></span><sc-if value="{{ v.showJump }}" hint-placeholder-val="{{ false }}"><button onClick="{{ jumpLatest }}" style="appearance:none;border:0;background:transparent;border-radius:6px;padding:4px 6px;font:inherit;font-size:12px;font-weight:500;color:#007aff;cursor:pointer;" style-hover="background:rgba(0,122,255,.08);" style-focus="outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.35);">跳到最新 ↓</button></sc-if></div>
+<sc-if value="{{ v.logEmpty }}" hint-placeholder-val="{{ false }}"><div style="font-size:13px;color:#aeaeb2;padding:6px 0;">状态卡里还没有进展记录。</div></sc-if>
+<div style="display:flex;flex-direction:column;gap:12px;max-width:620px;">
+<sc-for list="{{ v.blocks }}" as="b" hint-placeholder-count="4">
+<sc-if value="{{ b.isItem }}" hint-placeholder-val="{{ true }}"><div style="display:grid;grid-template-columns:84px minmax(0,1fr);column-gap:12px;align-items:baseline;">
+<span title="{{ b.timeFull }}" style="font-size:12px;color:#8e8e93;font-variant-numeric:tabular-nums;white-space:nowrap;">{{ b.time }}</span>
+<div style="font-size:13px;line-height:1.6;color:#1d1d1f;min-width:0;overflow-wrap:anywhere;">
+<sc-for list="{{ b.segs }}" as="s" hint-placeholder-count="1"><sc-if value="{{ s.isLink }}" hint-placeholder-val="{{ false }}"><a href="{{ s.href }}" target="_blank" rel="noopener noreferrer" style="color:#007aff;text-decoration:none;overflow-wrap:anywhere;" style-hover="text-decoration:underline;">{{ s.t }}</a></sc-if><sc-if value="{{ s.isText }}" hint-placeholder-val="{{ true }}"><span style="font-family:{{ s.ff }};font-size:{{ s.fs }};font-weight:{{ s.fw }};background:{{ s.bg }};padding:{{ s.pad }};border-radius:4px;color:{{ s.fg }};">{{ s.t }}</span></sc-if></sc-for>
+<sc-if value="{{ b.hasKids }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;gap:2px;margin-top:4px;">
+<sc-for list="{{ b.kids }}" as="k" hint-placeholder-count="1"><div style="display:grid;grid-template-columns:14px minmax(0,1fr);font-size:13px;line-height:1.55;color:#3a3a3c;"><span style="color:#aeaeb2;">{{ k.mark }}</span><span style="min-width:0;overflow-wrap:anywhere;"><sc-for list="{{ k.segs }}" as="s" hint-placeholder-count="1"><sc-if value="{{ s.isLink }}" hint-placeholder-val="{{ false }}"><a href="{{ s.href }}" target="_blank" rel="noopener noreferrer" style="color:#007aff;text-decoration:none;" style-hover="text-decoration:underline;">{{ s.t }}</a></sc-if><sc-if value="{{ s.isText }}" hint-placeholder-val="{{ true }}"><span style="font-family:{{ s.ff }};font-size:{{ s.fs }};font-weight:{{ s.fw }};background:{{ s.bg }};padding:{{ s.pad }};border-radius:4px;color:{{ s.fg }};">{{ s.t }}</span></sc-if></sc-for></span></div></sc-for>
+</div></sc-if>
+</div>
+</div></sc-if>
+<sc-if value="{{ b.isH }}" hint-placeholder-val="{{ false }}"><div style="font-size:13px;font-weight:600;color:#1d1d1f;margin-top:4px;">{{ b.text }}</div></sc-if>
+<sc-if value="{{ b.isCode }}" hint-placeholder-val="{{ false }}"><pre style="margin:0;padding:8px 10px;background:#f5f5f7;border-radius:6px;font:12px/1.55 ui-monospace,'SF Mono',Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:#3a3a3c;">{{ b.text }}</pre></sc-if>
+<sc-if value="{{ b.isP }}" hint-placeholder-val="{{ false }}"><div style="font-size:13px;line-height:1.6;color:#3a3a3c;overflow-wrap:anywhere;">{{ b.text }}</div></sc-if>
+</sc-for>
+</div>
+</section></sc-if>
+
+<sc-if value="{{ v.showFiles }}" hint-placeholder-val="{{ false }}"><section style="display:flex;flex-direction:column;gap:8px;">
+<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;"><span style="font-size:13px;font-weight:600;">同目录文件</span><span style="font-size:12px;color:#8e8e93;">{{ v.filesCount }}</span><span style="font-size:11px;color:#aeaeb2;">这一版只列出，不能打开</span></div>
+<sc-if value="{{ v.filesEmpty }}" hint-placeholder-val="{{ false }}"><div style="font-size:13px;color:#aeaeb2;">这个任务文件夹里只有 状态.md。</div></sc-if>
+<sc-if value="{{ v.filesAny }}" hint-placeholder-val="{{ true }}"><div style="border-radius:10px;box-shadow:0 0 0 .5px rgba(0,0,0,.08);overflow:hidden;">
+<sc-for list="{{ v.files }}" as="f" hint-placeholder-count="2"><div style="display:flex;align-items:center;gap:8px;padding:7px 12px;border-top:{{ f.bt }};font-size:13px;color:#3a3a3c;cursor:default;"><span style="width:10px;height:12px;border-radius:2px;box-shadow:inset 0 0 0 1.2px #aeaeb2;flex:none;"></span><span title="{{ f.name }}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{{ f.name }}</span><span style="flex:1;"></span><span style="font-size:12px;color:#8e8e93;font-variant-numeric:tabular-nums;white-space:nowrap;">{{ f.mt }}</span></div></sc-for>
+</div></sc-if>
+</section></sc-if>
+
+<sc-if value="{{ v.showLoc }}" hint-placeholder-val="{{ false }}"><section style="display:flex;flex-direction:column;gap:8px;">
+<span style="font-size:13px;font-weight:600;">文件位置</span>
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#f5f5f7;border-radius:8px;padding:6px 6px 6px 10px;">
+<span title="{{ v.fullPath }}" style="font:12px/1.5 ui-monospace,'SF Mono',Menlo,monospace;color:#3a3a3c;overflow-wrap:anywhere;flex:1 1 220px;min-width:0;">{{ v.relPath }}</span>
+<button onClick="{{ copyPath }}" style="appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font:inherit;font-size:12px;font-weight:500;color:{{ copyFg }};cursor:pointer;white-space:nowrap;" style-hover="background:rgba(0,122,255,.08);" style-focus="outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.35);">{{ copyLabel }}</button>
+</div>
+</section></sc-if>
+
+</div>
+</div>
+</sc-if>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1360,&quot;height&quot;:1100},&quot;width&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[1920,1440,1280,1024,768],&quot;default&quot;:1280,&quot;tsType&quot;:&quot;number&quot;},&quot;initial&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;none&quot;,&quot;normal&quot;,&quot;long&quot;,&quot;wait&quot;,&quot;waitStuck&quot;,&quot;stuckBoth&quot;,&quot;errValue&quot;,&quot;errNoFm&quot;,&quot;readfail&quot;,&quot;gone&quot;,&quot;offline&quot;,&quot;longname&quot;,&quot;loading&quot;,&quot;updated&quot;],&quot;default&quot;:&quot;normal&quot;,&quot;tsType&quot;:&quot;string&quot;}}">
+const NOW=new Date(2026,11,7,21,23);
+const RI={'总负责人':'总','产品经理':'产','设计师':'设','架构师':'架','工程师':'工','测试':'测','运维':'运'};
+const ICON={'待开始':['#8e8e93','0%','dashed'],'进行中':['#007aff','50%','solid'],'等你决定':['#ff9500','100%','solid'],'返工中':['#ff3b30','25%','solid'],'已完成':['#28cd41','100%','solid']};
+const SZN={'小':1,'中':2,'大':3};
+const SEG_ON={bg:'#ffffff',fg:'#1d1d1f',sh:'0 1px 2px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.06)'};
+const SEG_OFF={bg:'transparent',fg:'#3a3a3c',sh:'none'};
+const PMAP={Meadow:'Meadow',Birch:'Birch',Summit:'Summit',Driftwood:'Driftwood'};
+const ini=s=>{const c=(s||'?').trim()[0]||'?';return /[a-z]/i.test(c)?c.toUpperCase():c;};
+const pt=s=>{const m=/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(s||'');return m?new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5]):null;};
+const relOf=d=>{const mins=Math.floor((NOW-d)/6e4);const days=Math.floor(mins/1440);return{days,txt:days>=1?`${days} 天前`:mins>=60?`${Math.floor(mins/60)} 小时前`:`${Math.max(mins,1)} 分钟前`};};
+const F=(name,mt)=>({name,mt});
+const BODY_NORMAL=['- 2026-12-01 10:20：总负责人派活，任务包见本目录 `任务包.md`。','- 2026-12-02 09:15：产品经理补充验收标准：同一用户最多 3 个导出任务排队，超出时提示**稍后再试**。','- 2026-12-03 14:30：架构师定方案：用数据库表做队列，不引入新组件。','  - 排队顺序按创建时间','  - 失败自动重试 2 次，仍失败标记为 `failed`','- 2026-12-05 11:00：工程师开始开发，说明见 `开发说明.md`。','- 2026-12-06 17:45：队列表和入队接口完成，单元测试通过。','- 2026-12-07 18:40：开始做进度通知，参考 [浏览器通知说明](https://example.com/docs/notification)。'].join('\n');
+const BODY_STUCK=['- 2026-12-01 10:20：总负责人派活，任务包见本目录 `任务包.md`。','- 2026-12-02 16:05：工程师交付，测试打回：**并发导出时排队顺序错乱**。','- 2026-12-03 18:40：第二次打回，失败用例见 `测试报告.md`。'].join('\n');
+function longBody(){const L=[];const tpl=[
+  i=>`工程师提交第 ${i} 批修改，自测通过。`,
+  i=>`测试回归 ${i} 个用例，全部通过。`,
+  ()=>'日志在 `<项目目录>/2026-11-20-批量导入去重/logs/import-worker/2026-12-03T02-14-55.812Z-retry-attempt-3-of-5.log`，重复行集中在第二个分片。',
+  ()=>'去重查询改为 `SELECT id, user_id, checksum, created_at FROM import_rows WHERE batch_id = ? AND checksum IN (SELECT checksum FROM import_rows GROUP BY checksum HAVING COUNT(*) > 1) ORDER BY created_at ASC`。',
+  ()=>'参考 [https://example.com/docs/data-import/deduplication/strategies/checksum-vs-natural-key?version=2026-11&lang=zh#comparison-table](https://example.com/docs/data-import/deduplication/strategies/checksum-vs-natural-key?version=2026-11&lang=zh#comparison-table)。',
+  ()=>'架构师确认分片大小保持 **5 000 行**，不再调整。'];
+  for(let i=0;i<44;i++){const day=1+Math.floor(i/7);const h=9+(i*3)%10;const m=(i*17)%60;
+    L.push(`- 2026-12-0${day} ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}：`+tpl[i%tpl.length](i+1));
+    if(i%8===5){L.push('  - 第一步：按 checksum 分组','  - 第二步：保留最早一行','  - 第三步：其余写入 `import_rows_dup` 备查');}
+    if(i===20){L.push('','## 第二轮测试','');}
+    if(i===30){L.push('```','batch=7  rows=5000  dup=213  kept=4787','batch=8  rows=5000  dup=0    kept=5000','```');}
+  }
+  L.push('- 2026-12-07 20:50：最后一批导入完成，等测试确认。');return L.join('\n');}
+const RAW=['项目: Birch','任务: 搜索结果高亮','档位 中','当前环节: 测试','状态: 进行中','返工次数: 0','等你决定: 无','更新时间: 2026-12-06 11:20','','- 2026-12-05 14:00：工程师交付。','- 2026-12-06 11:20：测试开始回归。'].join('\n');
+const FX={
+  normal:{p:'Meadow',n:'导出任务排队',s:'中',r:'工程师',st:'进行中',rw:'0',ask:'无',u:'2026-12-07 18:40',dir:'2026-12-01-导出任务排队',body:BODY_NORMAL,files:[F('任务包.md','12-01 10:20'),F('开发说明.md','12-05 11:00')]},
+  todo:{p:'Birch',n:'列表分页加载',s:'大',r:'产品经理',st:'待开始',rw:'0',ask:'无',u:'2026-12-07 10:00',dir:'2026-12-07-列表分页加载',body:'- 2026-12-07 10:00：总负责人派活，任务包见本目录 `任务包.md`。',files:[F('任务包.md','12-07 10:00')]},
+  wait:{p:'Summit',n:'通知设置页',s:'中',r:'设计师',st:'等你决定',rw:'0',ask:'通知设置页有两版：A 版按渠道分组（邮件 / 站内 / 推送），B 版按事件分组（评论 / 提醒 / 系统）。A 版开发量小一半，B 版更符合用户找设置的习惯。选哪一版？另外，这一期要不要支持“免打扰时段”？',u:'2026-12-07 16:20',dir:'2026-12-04-通知设置页',body:['- 2026-12-04 09:30：总负责人派活。','- 2026-12-05 15:10：产品经理给出需求，见 `任务包.md`。','- 2026-12-07 16:20：设计师交付 A、B 两版，等 kk 选。'].join('\n'),files:[F('任务包.md','12-04 09:30'),F('设计说明.md','12-07 16:20')]},
+  rework:{p:'Birch',n:'搜索结果高亮',s:'小',r:'测试',st:'返工中',rw:'1',ask:'无',u:'2026-12-07 15:02',dir:'2026-12-05-搜索结果高亮',body:['- 2026-12-05 10:00：总负责人派活。','- 2026-12-06 18:30：工程师交付。','- 2026-12-07 15:02：测试打回：**中文分词时高亮位置偏移一个字**，复现步骤见 `测试报告.md`。'].join('\n'),files:[F('任务包.md','12-05 10:00'),F('测试报告.md','12-07 15:02')]},
+  done:{p:'Meadow',n:'登录态续期',s:'小',r:'运维',st:'已完成',rw:'0',ask:'无',u:'2026-12-06 17:00',dir:'2026-12-02-登录态续期',body:['- 2026-12-02 09:00：总负责人派活。','- 2026-12-04 16:20：工程师交付，测试通过。','- 2026-12-06 17:00：运维上线，观察 24 小时无异常。'].join('\n'),files:[F('任务包.md','12-02 09:00'),F('上线记录.md','12-06 17:00')]},
+  stuckRw:{p:'Meadow',n:'导出任务排队',s:'中',r:'工程师',st:'返工中',rw:'2',ask:'无',u:'2026-12-07 11:05',dir:'2026-12-01-导出任务排队',body:BODY_STUCK.replace('2026-12-03 18:40','2026-12-07 11:05'),files:[F('任务包.md','12-01 10:20'),F('测试报告.md','12-07 11:05')]},
+  stuckDays:{p:'Driftwood',n:'批量导入去重',s:'大',r:'架构师',st:'进行中',rw:'0',ask:'无',u:'2026-12-02 09:30',dir:'2026-11-28-批量导入去重',body:['- 2026-11-28 10:00：总负责人派活。','- 2026-12-02 09:30：架构师开始评估两种去重方案。'].join('\n'),files:[F('任务包.md','11-28 10:00')]},
+  stuckBoth:{p:'Meadow',n:'导出任务排队',s:'中',r:'工程师',st:'返工中',rw:'2',ask:'无',u:'2026-12-03 18:40',dir:'2026-12-01-导出任务排队',body:BODY_STUCK,files:[F('任务包.md','12-01 10:20'),F('开发说明.md','12-02 11:00'),F('测试报告.md','12-03 18:40')]},
+  waitStuck:{p:'Summit',n:'列表分页加载',s:'中',r:'总负责人',st:'等你决定',rw:'0',ask:'分页改成“加载更多”按钮，还是无限滚动？',u:'2026-12-02 16:00',dir:'2026-11-30-列表分页加载',body:['- 2026-11-30 11:00：产品经理提出两种方案。','- 2026-12-02 16:00：总负责人整理利弊，等 kk 决定。'].join('\n'),files:[F('任务包.md','11-30 11:00')]},
+  long:{p:'Driftwood',n:'批量导入去重',s:'大',r:'测试',st:'进行中',rw:'1',ask:'无',u:'2026-12-07 20:50',dir:'2026-11-20-批量导入去重',body:longBody(),files:[F('任务包.md','11-20 09:00'),F('开发说明.md','12-01 10:00'),F('测试报告.md','12-07 20:50'),F('分片核对结果-第二轮-2026-12-05-最终版-确认后不要再改.md','12-05 18:10')]},
+  nobody:{p:'Birch',n:'通知设置页',s:'小',r:'总负责人',st:'待开始',rw:'0',ask:'无',u:'2026-12-07 20:10',dir:'2026-12-07-通知设置页',body:'',files:[]},
+  errMissing:{p:'Meadow',n:'搜索结果高亮',s:null,r:'工程师',st:'进行中',rw:'0',ask:'无',u:null,dir:'2026-12-04-搜索结果高亮',fieldErr:{档位:'缺失',更新时间:'缺失'},errors:['缺少字段：档位','缺少字段：更新时间'],body:'- 2026-12-04 10:00：总负责人派活。',files:[F('任务包.md','12-04 10:00')]},
+  errValue:{p:'Birch',n:'批量导入去重',s:'中',r:'测试',st:'做完了',rw:'两次',ask:'无',u:'2026-12-06 10:00',dir:'2026-12-01-批量导入去重',fieldErr:{状态:'不在可选范围',返工次数:'不是整数'},errors:['状态 取值「做完了」不在可选范围内（待开始 / 进行中 / 等你决定 / 返工中 / 已完成）','返工次数 不是整数：「两次」'],body:'- 2026-12-06 10:00：测试回归通过。',files:[F('任务包.md','12-01 09:00')]},
+  errNoFm:{kind:'raw',p:'Birch',n:'2026-12-05-搜索结果高亮',dir:'2026-12-05-搜索结果高亮',errors:['开头缺少 --- 字段区，字段解析不出来'],raw:RAW,files:[F('任务包.md','12-05 10:00')]},
+  readfail:{kind:'readfail',p:'Summit',n:'2026-12-03-通知设置页',dir:'2026-12-03-通知设置页',errors:['读取失败：不是 UTF-8 文本'],files:[]},
+  gone:{kind:'gone',p:'Meadow',n:'导出任务排队',dir:'2026-12-01-导出任务排队'},
+  offline:{kind:'offline',p:'Meadow',n:'导出任务排队',dir:'2026-12-01-导出任务排队'},
+  longname:{p:'Driftwood 移动端重构二期 · 离线同步与冲突合并子项目',n:'Driftwood 客户端在弱网和离线状态下的批量导入去重：本地队列合并、服务端幂等校验，冲突时保留双方版本并提示用户手动选择',s:'大',r:'工程师',st:'进行中',rw:'0',ask:'无',u:'2026-12-07 19:30',dir:'2026-12-06-客户端离线批量导入去重与冲突合并',body:['- 2026-12-06 10:00：总负责人派活。','- 2026-12-07 19:30：工程师完成本地队列合并。'].join('\n'),files:[F('任务包.md','12-06 10:00')]},
+  loading:{kind:'loading',p:'Meadow',n:'导出任务排队',dir:'2026-12-01-导出任务排队'},
+  updated:{updated:true,p:'Meadow',n:'导出任务排队',s:'中',r:'工程师',st:'进行中',rw:'0',ask:'无',u:'2026-12-07 21:20',dir:'2026-12-01-导出任务排队',body:BODY_NORMAL+'\n- 2026-12-07 21:20：进度通知完成，提交测试。',files:[F('任务包.md','12-01 10:20'),F('开发说明.md','12-07 21:20')]}
+};
+const GROUPS=[
+  ['基本',[['normal','正常'],['long','正文很长'],['nobody','没有正文'],['longname','长任务名 / 长项目名']]],
+  ['状态',[['todo','待开始'],['normal2','进行中'],['wait','等你决定'],['rework','返工中'],['done','已完成']]],
+  ['要紧',[['stuckRw','卡住 · 已返工 2 次'],['stuckDays','卡住 · 5 天没更新'],['stuckBoth','卡住 · 两条都满足'],['waitStuck','等你决定 + 卡住']]],
+  ['出错',[['errMissing','格式有误 · 缺字段'],['errValue','格式有误 · 取值不对'],['errNoFm','格式有误 · 缺字段区'],['readfail','读取失败'],['gone','已被删除或移走'],['offline','连不上本地服务']]],
+  ['过程',[['loading','加载中'],['updated','内容已更新（自动刷新后）']]]
+];
+FX.normal2=FX.normal;
+function segs(text){
+  const out=[];const re=/(`[^`]+`)|(\*\*[^*]+\*\*)|(\[[^\]]+\]\([^)\s]+\))/g;let last=0,m;
+  const base=t=>({t,isText:true,isLink:false,href:'',ff:'inherit',fs:'inherit',fw:'inherit',bg:'transparent',pad:'0',fg:'inherit'});
+  while((m=re.exec(text))){
+    if(m.index>last)out.push(base(text.slice(last,m.index)));
+    if(m[1])out.push({...base(m[1].slice(1,-1)),ff:"ui-monospace,'SF Mono',Menlo,monospace",fs:'12px',bg:'#f2f2f5',pad:'1px 4px',fg:'#3a3a3c'});
+    else if(m[2])out.push({...base(m[2].slice(2,-2)),fw:'600'});
+    else{const mm=/^\[([^\]]+)\]\(([^)]+)\)$/.exec(m[3]);
+      if(/^https?:\/\//i.test(mm[2]))out.push({...base(mm[1]),isText:false,isLink:true,href:mm[2]});
+      else out.push(base(mm[1]));}
+    last=re.lastIndex;
+  }
+  if(last<text.length)out.push(base(text.slice(last)));
+  return out;
+}
+function parseMd(src){
+  const blocks=[];let code=null;
+  (src||'').split('\n').forEach(line=>{
+    if(/^```/.test(line)){if(code){blocks.push({isCode:true,text:code.join('\n')});code=null;}else code=[];return;}
+    if(code){code.push(line);return;}
+    if(!line.trim())return;
+    const h=/^#{1,6}\s+(.*)$/.exec(line);if(h){blocks.push({isH:true,text:h[1]});return;}
+    const li=/^(\s*)([-*]|\d+\.)\s+(.*)$/.exec(line);
+    if(li){const indent=li[1].length;const mark=/\d/.test(li[2])?li[2]:'•';const last=blocks[blocks.length-1];
+      if(indent>=2&&last&&last.isItem){last.kids.push({mark,segs:segs(li[3])});last.hasKids=true;return;}
+      let t=li[3],time=mark,timeFull='';const tm=/^(\d{4})-(\d{2}-\d{2} \d{2}:\d{2})\s*[：:]\s*(.*)$/.exec(t);
+      if(tm){time=tm[2];timeFull=tm[1]+'-'+tm[2];t=tm[3];}
+      blocks.push({isItem:true,time,timeFull,segs:segs(t),kids:[],hasKids:false});return;}
+    blocks.push({isP:true,text:line});
+  });
+  if(code)blocks.push({isCode:true,text:code.join('\n')});
+  return blocks.map(b=>({isItem:false,isH:false,isCode:false,isP:false,time:'',timeFull:'',segs:[],kids:[],hasKids:false,text:'',...b}));
+}
+function fromCard(c){
+  if(c.err){const seg=c.path.split('/');const dir=seg[seg.length-2]||'';return{p:seg[seg.length-3]||'',n:dir.replace(/^\d{4}-\d{2}-\d{2}-[A-Z]\d+-/,''),dir,unknown:true,errors:[c.msg],body:'',files:[]};}
+  const L=['- 2026-12-01 10:20：总负责人派活，任务包见本目录 `任务包.md`。'];
+  if(c.u>'2026-12-03 15:00')L.push(`- 2026-12-03 15:00：${c.r}接手。`);
+  L.push(`- ${c.u}：`+(c.st==='等你决定'?`等 kk 决定：${c.ask}`:c.st==='返工中'?`第 ${c.rw} 次打回，原因见 \`测试报告.md\`。`:c.st==='已完成'?'交付完成。':c.st==='待开始'?'排队中，还没开始。':'进行中。'));
+  return{p:c.p,n:c.n,s:c.s,r:c.r,st:c.st,rw:String(c.rw),ask:c.ask||'无',u:c.u,dir:`${c.u.slice(0,10)}-${c.n}`,body:L.join('\n'),files:[F('任务包.md','12-01 10:20')]};
+}
+function buildView(fx){
+  const kind=fx.kind||'ok';const fe=fx.fieldErr||{};
+  const v={p:fx.p,pi:ini(fx.p),n:fx.n,updated:!!fx.updated,isLoading:kind==='loading',isState:kind==='gone'||kind==='offline',isRaw:kind==='raw',
+    relPath:`${fx.dir}/状态.md`,fullPath:`<项目目录>/${fx.dir}/状态.md`,showLoc:kind!=='loading'&&kind!=='offline',raw:fx.raw||''};
+  if(kind==='gone')Object.assign(v,{stIc:'#8e8e93',stGlyph:'?',stTitle:'这张状态卡已经不在了',stText:'它可能已被删除，或任务文件夹被改名、移走。看板上的这张卡是上次刷新时留下的；关掉面板后，看板会在下次自动刷新时更新。',stRetry:false});
+  if(kind==='offline')Object.assign(v,{stIc:'#ff3b30',stGlyph:'!',stTitle:'连接不上本地服务',stText:'看板服务可能已经停止。在终端重新启动服务后点“重试”；或者关掉面板，看板仍能看，只是不会自动刷新。',stRetry:true});
+  const alerts=[];
+  let stuckReason='';
+  if(kind==='ok'&&!fx.unknown){
+    const d=pt(fx.u);const r=d?relOf(d):null;const valid=['待开始','进行中','等你决定','返工中','已完成'].includes(fx.st);const done=fx.st==='已完成';
+    const rw=/^\d+$/.test(fx.rw)?+fx.rw:null;
+    const rs=[];if(valid&&!done&&rw!==null&&rw>=2)rs.push(`已返工 ${rw} 次`);if(valid&&!done&&r&&r.days>3)rs.push(`${r.days} 天没更新`);stuckReason=rs.join(' · ');
+    const hasAsk=fx.ask&&fx.ask!=='无';
+    if(hasAsk&&fx.st!=='已完成')alerts.push({title:'等你决定',inline:'',text:fx.ask,hasText:true,hasLines:false,lines:[],bg:'#fff5e6',bd:'#ffd8a8',ic:'#ff9500',ir:'50%',tc:'#a14a00',sc:'#a14a00',xc:'#5c3200'});
+    if(stuckReason)alerts.push({title:'卡住',inline:stuckReason,text:'',hasText:false,hasLines:false,lines:[],bg:'#fff0ef',bd:'#ffc9c5',ic:'#ff3b30',ir:'4px',tc:'#b0000f',sc:'#d70015',xc:''});
+    const ic=ICON[fx.st];const z=SZN[fx.s];const on='#3a3a3c',off='#d1d1d6';
+    const cell=(o)=>({label:'',ring:false,av:false,bars:false,iC:'',iP:'',iDash:'solid',ri:'',b1:on,b2:off,b3:off,text:'',fg:'#1d1d1f',fw:'500',hasSub:false,sub:'',subFg:'#8e8e93',...o});
+    const bad=(label,text,sub)=>cell({label,text,fg:'#d70015',fw:'600',hasSub:!!sub,sub,subFg:'#d70015'});
+    v.cells=[
+      fe['状态']?bad('状态',fx.st,fe['状态']):cell({label:'状态',ring:true,iC:ic[0],iP:ic[1],iDash:ic[2],text:fx.st}),
+      cell({label:'当前环节',av:true,ri:RI[fx.r],text:fx.r}),
+      fe['档位']?bad('档位','缺失',''):cell({label:'档位',bars:true,b2:z>=2?on:off,b3:z>=3?on:off,text:fx.s+'档'}),
+      fe['返工次数']?bad('返工次数',fx.rw,fe['返工次数']):cell({label:'返工次数',text:`${rw} 次`,fg:rw===0?'#aeaeb2':rw>=2?'#d70015':'#1d1d1f',fw:rw>=2?'600':'500',hasSub:rw>=2,sub:'达到卡住条件',subFg:'#d70015'}),
+      hasAsk?cell({label:'等你决定',text:'有，见上方',fg:'#c45a00',fw:'600'}):cell({label:'等你决定',text:'无',fg:'#aeaeb2'}),
+      fe['更新时间']?bad('更新时间','缺失',''):cell({label:'更新时间',text:fx.u,hasSub:true,sub:r.txt,subFg:r.days>3&&!done?'#d70015':'#8e8e93'})
+    ];
+  }else if(fx.unknown){
+    v.cells=['状态','当前环节','档位','返工次数','等你决定','更新时间'].map(l=>({label:l,ring:false,av:false,bars:false,iC:'',iP:'',iDash:'solid',ri:'',b1:'',b2:'',b3:'',text:'—',fg:'#aeaeb2',fw:'500',hasSub:false,sub:'',subFg:''}));
+  }
+  if(fx.errors&&fx.errors.length){const rf=kind==='readfail';alerts.push({title:rf?'读取失败':'格式有误',inline:rf?'':`${fx.errors.length} 处`,text:'',hasText:false,hasLines:true,lines:fx.errors.map(t=>({t:rf?t.replace(/^读取失败：/,''):t})),bg:'#fff0ef',bd:'#ffc9c5',ic:'#ff3b30',ir:'4px',tc:'#b0000f',sc:'#d70015',xc:''});}
+  v.alerts=alerts;v.hasAlerts=alerts.length>0;
+  v.showFields=!!v.cells;if(!v.cells)v.cells=[];
+  const blocks=kind==='ok'?parseMd(fx.body):[];
+  const items=blocks.filter(b=>b.isItem).length;
+  v.showLog=kind==='ok';v.blocks=blocks;v.logEmpty=kind==='ok'&&blocks.length===0;v.logCount=items?`${items} 条`:'';v.showJump=items>15;
+  const files=fx.files||[];
+  v.showFiles=kind==='ok'||kind==='raw';v.files=files.map((f,i)=>({...f,bt:i?'1px solid #f2f2f5':'0'}));v.filesAny=files.length>0;v.filesEmpty=files.length===0;v.filesCount=files.length?`${files.length} 个`:'';
+  if(kind==='readfail'){v.showFiles=false;}
+  return v;
+}
+class Component extends DCLogic {
+  state={w:null,open:false,key:null,card:null,entered:false,copied:false};
+  drawerRef=React.createRef();closeRef=React.createRef();bodyRef=React.createRef();
+  componentDidMount(){const k=this.props.initial??'normal';if(k&&k!=='none')this.openFx(k,null,null,false);}
+  componentWillUnmount(){clearTimeout(this._t1);clearTimeout(this._t2);clearTimeout(this._t3);}
+  openFx(key,card,el,focus=true){
+    this.opener=el;clearTimeout(this._t1);clearTimeout(this._t2);
+    this.setState({open:true,key,card,entered:false,copied:false});
+    this._t1=setTimeout(()=>{this.setState({entered:true});if(this.bodyRef.current)this.bodyRef.current.scrollTop=0;},20);
+    if(focus)this._t2=setTimeout(()=>{this.closeRef.current&&this.closeRef.current.focus();},60);
+  }
+  close=()=>{const o=this.opener;this.setState({open:false,entered:false});setTimeout(()=>{if(o&&o.focus&&document.contains(o))o.focus();},0);};
+  onKey=(e)=>{
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.close();return;}
+    if(e.key!=='Tab')return;const root=this.drawerRef.current;if(!root)return;
+    const f=[...root.querySelectorAll('button,a[href],[tabindex]:not([tabindex="-1"])')].filter(x=>!x.disabled&&x.offsetParent!==null);
+    if(!f.length)return;const first=f[0],last=f[f.length-1];
+    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+  };
+  renderVals(){
+    const W=Number(this.state.w??this.props.width??1280);
+    const PW=W>=1600?640:W>=1180?Math.round(W*.4):W>=900?480:W;
+    const fx=this.state.card?fromCard(this.state.card):FX[this.state.key||'normal'];
+    const v=buildView(fx);
+    const seg=on=>on?SEG_ON:SEG_OFF;
+    const widthOpts=[1920,1440,1280,1024,768].map(n=>({...seg(W===n),label:String(n),onClick:()=>this.setState({w:n})}));
+    const groups=GROUPS.map(([name,items])=>({name,items:items.map(([k,label])=>{const on=this.state.open&&!this.state.card&&this.state.key===k;
+      return{label,bg:on?'#007aff':'#ffffff',fg:on?'#ffffff':'#1d1d1f',sh:on?'none':'0 0 0 .5px rgba(0,0,0,.16)',onClick:(e)=>this.openFx(k,null,e.currentTarget)};})}));
+    const tier=W>=1600?'XL':W>=1180?'L':W>=900?'M':'S';
+    return{
+      W,wpx:W+'px',hpx:(W<900?960:860)+'px',pwpx:PW+'px',px:W>=900&&W<1180?'20px':'24px',
+      fieldCols:PW>=520?'repeat(3,minmax(0,1fr))':'repeat(2,minmax(0,1fr))',
+      sizeNote:`${tier} 档 · 看板 ${W}px · 面板 ${PW===W?'铺满 '+W:PW}px`,
+      widthOpts,groups,pmap:PMAP,
+      onBoardOpen:(card,el)=>this.openFx(null,card,el),
+      isOpen:this.state.open,scrim:this.state.entered?(W<900?'rgba(0,0,0,0)':'rgba(0,0,0,.09)'):'rgba(0,0,0,0)',
+      dTr:this.state.entered?'translateX(0)':'translateX(16px)',dOp:this.state.entered?'1':'0',
+      drawerRef:this.drawerRef,closeRef:this.closeRef,bodyRef:this.bodyRef,
+      close:this.close,onKey:this.onKey,v,
+      retry:()=>this.openFx('normal',null,this.opener),
+      jumpLatest:()=>{const b=this.bodyRef.current;if(b)b.scrollTo({top:b.scrollHeight,behavior:'smooth'});},
+      copyLabel:this.state.copied?'已复制 ✓':'复制完整路径',copyFg:this.state.copied?'#6e6e73':'#007aff',
+      copyPath:()=>{try{navigator.clipboard&&navigator.clipboard.writeText(v.fullPath).catch(()=>{});}catch(e){}this.setState({copied:true});clearTimeout(this._t3);this._t3=setTimeout(()=>this.setState({copied:false}),1500);}
+    };
+  }
+}
+</script>
+</body>
+</html>
