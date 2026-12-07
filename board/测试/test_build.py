@@ -297,5 +297,61 @@ class StaticUnreadableTest(unittest.TestCase):
         self.assertEqual([c.errors for c in cards], [[], ["读取失败：不是 UTF-8 文本"]])
 
 
+class OtherNamesOrderTest(Base):
+    """B14：目录不存在的项目、空状态提示里的项目名也按字母顺序（与 project_list 同一规则 name_sort_key）。"""
+
+    ORDERS = (("Summit", "birch"), ("birch", "Summit"))  # birch 小写：按码位会排在 Summit 后面
+
+    def config(self, *names):
+        return {"stale_days": 3, "projects": [{"name": n, "path": str(self.root / n)} for n in names]}
+
+    def test_sort_key(self):
+        self.assertEqual(sorted(["Summit", "birch", "Birch"], key=build.name_sort_key), ["Birch", "birch", "Summit"])
+
+    def test_missing_sorted_everywhere(self):
+        # Meadow 目录存在、有一张卡；Summit、birch 目录不存在。build.py 复制到临时目录跑，不碰 board/看板.html
+        shutil.copy(Path(build.__file__), self.root / "build.py")
+        card = self.root / "Meadow" / "2026-12-01-A01-好" / "状态.md"
+        card.parent.mkdir(parents=True)
+        card.write_text("---\n" + "".join(f"{k}: {v}\n" for k, v in FIELDS.items()) + "---\n", encoding="utf-8")
+        real = self.root.resolve()  # 配置路径解析后的真实路径（macOS 的临时目录是符号链接，解析后前缀不同）
+        for order in self.ORDERS:
+            with self.subTest(order=order):
+                cfg = self.root / "config.json"
+                cfg.write_text(json.dumps({"stale_days": 3, "projects": [{"name": n, "path": n} for n in ("Meadow",) + order]}), encoding="utf-8")
+                _, missing = build.scan(json.loads(cfg.read_text(encoding="utf-8")), cfg)
+                self.assertEqual([m.name for m in missing], ["birch", "Summit"])
+
+                r = subprocess.run([sys.executable, "-B", str(self.root / "build.py"), "--config", str(cfg),
+                                    "--now", "2026-12-07 21:23"], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                # 命令行输出
+                skipped = [line for line in r.stdout.splitlines() if line.startswith("找不到项目路径")]
+                self.assertEqual(skipped, [f"找不到项目路径，已跳过：{real / n}" for n in ("birch", "Summit")])
+                page = (self.root / "看板.html").read_text(encoding="utf-8")
+                # 筛选栏：可用项目在前，目录不存在的红色禁用按钮在后，之间按字母序
+                seg = re.findall(r'class="seg"(?: data-set="project" data-k="p\d+"| disabled) title="([^"]*)"', page)
+                self.assertEqual(seg, ["全部", "Meadow", f"找不到路径：{real / 'birch'}", f"找不到路径：{real / 'Summit'}"])
+                # 格式有误区的“找不到路径”行（每个筛选视图各一份，顺序都一样）
+                rows = re.findall(r"项目「<span>([^<]*)</span>」的目录不存在", page)
+                self.assertTrue(rows)
+                self.assertEqual(rows, ["birch", "Summit"] * (len(rows) // 2))
+
+    def test_render_sorts_missing_passed_directly(self):
+        cards = [self.card("Meadow/a", source="Meadow")]
+        for order in self.ORDERS:
+            with self.subTest(order=order):
+                out = self.render(cards, self.config("Meadow", *order), missing=[build.Missing(n, f"/nope/{n}") for n in order])
+                self.assertEqual(re.findall(r'disabled title="找不到路径：/nope/([^"]*)"', out), ["birch", "Summit"])
+
+    def test_empty_hint_sorted(self):
+        for order in (("Summit", "Marble", "birch"), ("birch", "Marble", "Summit")):
+            with self.subTest(order=order):
+                for n in order:
+                    (self.root / n).mkdir(exist_ok=True)
+                out = self.render([], self.config(*order))
+                self.assertIn("在 birch、Marble、Summit 的任务文件夹里放入 状态.md", out)
+
+
 if __name__ == "__main__":
     unittest.main()

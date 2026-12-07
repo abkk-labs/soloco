@@ -743,13 +743,21 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
     return "".join(out), link
 
 
+def name_sort_key(name: str) -> tuple[str, str]:
+    """项目名的排序键（项目筛选、目录不存在的项目、空状态提示共用）。
+
+    按名字字母顺序，不区分大小写（str.casefold）；折叠后相同的再按原文排，保证稳定。
+    非 ASCII 名字（如中文）不做拼音排序，按折叠后的 Unicode 码位排。与配置里的书写顺序无关。
+    """
+    return (name.casefold(), name)
+
+
 def project_list(config: dict, good: list[Card], missing_names: set[str]) -> list[str]:
     """项目筛选里的项目（不含“全部”，它由调用方固定放第一）。
 
     收哪些名字：目录里读到状态卡就用卡上的「项目」，一张都没有就用配置里的项目名；目录不存在的配置项不收；
     卡上写了配置里没有的项目名也收。
-    顺序：按名字字母顺序，不区分大小写（str.casefold）；折叠后相同的再按原文排，保证稳定。
-    非 ASCII 名字（如中文）不做拼音排序，按折叠后的 Unicode 码位排。与配置里的书写顺序无关。
+    顺序：见 name_sort_key。
     """
     names: list[str] = []
     for project in config.get("projects", []):
@@ -767,7 +775,7 @@ def project_list(config: dict, good: list[Card], missing_names: set[str]) -> lis
     for c in good:
         if c.fields["项目"] not in names:
             names.append(c.fields["项目"])
-    return sorted(names, key=lambda n: (n.casefold(), n))
+    return sorted(names, key=name_sort_key)
 
 
 def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, missing: list[Missing], *,
@@ -781,7 +789,9 @@ def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, miss
     if stamp is None:
         stamp = f"生成于 {now.strftime(TIME_FORMAT)} · 只读 · 重新运行脚本刷新"
     stale_days = int(config.get("stale_days", 3))
-    config_names = [p.get("name", p.get("path", "")) for p in config.get("projects", [])]
+    config_names = sorted((p.get("name", p.get("path", "")) for p in config.get("projects", [])), key=name_sort_key)
+    # scan 已排过；这里再排一次，直接传列表调用 render 的（测试等）也是同一顺序
+    missing = sorted(missing, key=lambda m: name_sort_key(m.name))
     projects = project_list(config, cards, {m.name for m in missing})
     initials = project_initials(projects)
     tasks = [make_task(c, now, stale_days, initials, link) for c in cards]
@@ -932,6 +942,8 @@ def scan(config: dict, config_path: Path) -> tuple[list[Card], list[Missing]]:
         cards.extend(read_card_safe(p, name) for p in find_cards(root))
     # 同分时的先后：按任务文件夹名（日期-编号-名称，约等于创建顺序）
     cards.sort(key=lambda c: (c.path.parent.name, str(c.path)))
+    # 目录不存在的项目按名字字母顺序（筛选栏红色按钮、格式有误区、命令行输出共用这份顺序）
+    missing.sort(key=lambda m: name_sort_key(m.name))
     return cards, missing
 
 
