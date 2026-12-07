@@ -142,6 +142,7 @@ python3 -B -m unittest discover -s board/测试
 | `board/测试/截图对比/*.png` | 视觉比对截图（约 15MB）；比对脚本和 `summary.json` 保留 |
 | `__pycache__/`、`*.pyc` | Python 缓存 |
 | `board/设计稿/SoloCo进度看板设计.zip` | 设计工具导出的原始压缩包，重复打包了 uploads/ 和带本机路径的旧稿；解压后的正式稿已在 `board/设计稿/` |
+| `soloco-*/参考/本地踩坑清单.md` | 各员工本机专用的踩坑清单，只留在用户本机；放进仓库会让 `git pull` 冲突 |
 | `.DS_Store` | macOS 系统文件 |
 
 ## 公开仓库规矩
