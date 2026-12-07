@@ -907,9 +907,12 @@ body[data-range="10"] .rg:not([data-r="10"]),body[data-range="7d"] .rg:not([data
 .hv-row:hover{background:#fafafc!important}.hv-card:hover{box-shadow:0 0 0 .5px rgba(0,0,0,.16),0 4px 12px rgba(0,0,0,.10)!important}
 .hv-stat:hover{filter:brightness(.98)}.hv-ref:hover{background:#f5f5f7}.lk:hover{text-decoration:underline!important}
 .pi2{width:auto!important;min-width:14px;padding:0 2px;box-sizing:border-box}
+section[tabindex="-1"]:focus{outline:none}
 """
 
 # 只存三项选择（视图、项目、已完成范围）；读不到或值无效时用默认值。
+# 页内跳转（href="#…"）：普通点击由脚本滚动并把焦点移到目标区块，不改地址栏、不加历史记录；
+# “#” 和 “#top” 照浏览器原本的规矩回到页顶（“未完成”格就是 href="#"）；带修饰键的点击交给浏览器。带旧锚点打开或手动改锚点时，先滚到目标，再用 replaceState 去掉锚点。
 SCRIPT = """(function(){var b=document.body,K='__KEY__',M=__MAP__,N={};for(var k in M)N[M[k]]=k;
 try{var s=JSON.parse(localStorage.getItem(K)||'{}')||{};if(s.view==='mixed'||s.view==='project')b.setAttribute('data-view',s.view);
 if(typeof s.project==='string'&&Object.prototype.hasOwnProperty.call(M,s.project))b.setAttribute('data-project',M[s.project]);
@@ -917,7 +920,16 @@ if(s.range==='10'||s.range==='7d'||s.range==='today')b.setAttribute('data-range'
 function save(){try{localStorage.setItem(K,JSON.stringify({view:b.getAttribute('data-view'),project:N[b.getAttribute('data-project')]||'全部',range:b.getAttribute('data-range')}));}catch(e){}}
 document.addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('button');if(!t||t.disabled)return;
 var set=t.getAttribute('data-set');if(set){b.setAttribute('data-'+set,t.getAttribute('data-k'));save();return;}
-if(t.getAttribute('data-act')==='more'){var f=t.closest('.fold');if(f)f.classList.toggle('ex');}});})();"""
+if(t.getAttribute('data-act')==='more'){var f=t.closest('.fold');if(f)f.classList.toggle('ex');}});
+function jump(id,focus){if(!id||id==='top'){window.scrollTo(0,0);return;}var el=document.getElementById(id);if(!el)return;el.scrollIntoView();
+if(focus){if(!el.hasAttribute('tabindex'))el.setAttribute('tabindex','-1');try{el.focus({preventScroll:true});}catch(e){}}}
+function hid(h){try{return decodeURIComponent(h);}catch(e){return h;}}
+document.addEventListener('click',function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a)return;e.preventDefault();jump(hid(a.getAttribute('href').slice(1)),true);});
+function dropHash(){if(!location.hash)return;jump(hid(location.hash.slice(1)),false);
+try{history.replaceState(history.state,'',location.pathname+location.search);}catch(e){}}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',dropHash);else dropHash();
+window.addEventListener('hashchange',dropHash);})();"""
 
 
 def read_card_safe(path: Path, source: str = "") -> Card:

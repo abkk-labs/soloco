@@ -311,7 +311,7 @@ function load(path,opts){
 function urlCard(){try{return new URLSearchParams(location.search).get('card');}catch(e){return null;}}
 function dropUrlCard(){
   try{var q=new URLSearchParams(location.search);if(!q.has('card'))return;q.delete('card');q=q.toString();
-    history.replaceState(history.state,'',location.pathname+(q?'?'+q:'')+location.hash);}catch(e){}
+    history.replaceState(history.state,'',location.pathname+(q?'?'+q:''));}catch(e){}
 }
 function open(path,opener,opts){
   opts=opts||{};if(urlCard()!==path)dropUrlCard();st={path:path,opener:opener,body:null,closeBtn:null};save();

@@ -115,8 +115,11 @@ python3 board/serve.py --open   # 本地小服务 http://127.0.0.1:8787/，页�
 小服务只监听本机，可用 `--port` 换端口。想开机就有看板（macOS）：
 
 ```bash
-bash board/自启动/安装.sh   # 卸载用 board/自启动/卸载.sh
+bash board/自启动/安装.sh                    # 默认端口 8787；卸载用 board/自启动/卸载.sh
+SOLOCO_PORT=9000 bash board/自启动/安装.sh   # 换端口（1024–65535），重装会替换旧的
 ```
+
+端口被占用时，日志 `~/Library/Logs/soloco-board.log` 里会反复出现“端口 8787 用不了：… Address already in use”，用 `SOLOCO_PORT=…` 重装换个端口。
 
 ### 接入自己的项目
 

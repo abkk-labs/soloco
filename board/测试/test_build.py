@@ -382,5 +382,88 @@ class OtherNamesOrderTest(Base):
                 self.assertIn("在 birch、Marble、Summit 的任务文件夹里放入 状态.md", out)
 
 
+# 用 node 跑页面脚本，document / location / history 用最小的假对象顶替；本机没有 node 时跳过。
+ANCHOR_HARNESS = r"""
+var L={doc:{},win:{}},log={scroll:[],focus:[],replace:[],push:0};
+function el(id){var a={};return {id:id,scrollIntoView:function(){log.scroll.push(id);},
+  hasAttribute:function(k){return k in a;},setAttribute:function(k,v){a[k]=v;},getAttribute:function(k){return a[k];},
+  focus:function(o){log.focus.push([id,!!(o&&o.preventScroll),a.tabindex]);}};}
+var els={'p0-wait':el('p0-wait'),'p0-stuck':el('p0-stuck')};
+var body=el('body');body.setAttribute('data-view','mixed');body.setAttribute('data-project','p0');body.setAttribute('data-range','10');
+var location=Object.assign({pathname:'/',search:'',hash:''},INIT);
+var history={state:null,replaceState:function(s,t,u){log.replace.push(u);var m=/^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(u);
+  location.pathname=m[1];location.search=m[2]||'';location.hash=m[3]||'';},pushState:function(){log.push++;}};
+var document={body:body,readyState:'loading',getElementById:function(i){return els[i]||null;},
+  addEventListener:function(t,f){(L.doc[t]=L.doc[t]||[]).push(f);}};
+var window={scrollTo:function(x,y){log.scroll.push('top:'+x+','+y);},addEventListener:function(t,f){(L.win[t]=L.win[t]||[]).push(f);}};
+var localStorage={getItem:function(){return null;},setItem:function(){}};
+eval(SCRIPT);
+function fire(map,t,e){(map[t]||[]).forEach(function(f){f(e);});}
+function click(href,mods){var a={getAttribute:function(){return href;}};var e=Object.assign({button:0,defaultPrevented:false,
+  target:{closest:function(sel){return sel.indexOf('a[href^="#"]')>=0&&href.charAt(0)==='#'?a:null;}},
+  preventDefault:function(){e.defaultPrevented=true;}},mods||{});fire(L.doc,'click',e);return e.defaultPrevented;}
+var out={};
+out.beforeReady=log.scroll.slice();document.readyState='interactive';fire(L.doc,'DOMContentLoaded');
+out.afterLoad={scroll:log.scroll.slice(),focus:log.focus.slice(),replace:log.replace.slice(),url:location.pathname+location.search+location.hash};
+out.top=click('#');out.plain=click('#p0-stuck');out.metaPrevented=click('#p0-wait',{metaKey:true});out.missing=click('#nope');
+out.afterClick={scroll:log.scroll.slice(),focus:log.focus.slice(),replace:log.replace.slice(),push:log.push};
+location.hash='#p0-wait';fire(L.win,'hashchange');
+out.afterHashchange={scroll:log.scroll.slice(),url:location.pathname+location.search+location.hash};
+console.log(JSON.stringify(out));
+"""
+
+
+class AnchorTest(Base):
+    """B19：页内跳转不在地址栏留锚点；旧锚点打开时先滚到目标再清掉。"""
+
+    def test_links_keep_href_and_targets_exist(self):
+        # href 保留 #id：没脚本时照常跳，Tab 能聚焦、回车能触发
+        out = self.render([self.card("a", 状态="等你决定", 等你决定="选方案"), self.card("b", 返工次数="2"), self.card("c", 状态="已完成")])
+        hrefs = set(re.findall(r'href="#([^"]+)"', out))
+        self.assertEqual(hrefs, {f"p{i}-{k}" for i in (0, 1) for k in ("wait", "stuck", "done")})
+        for h in hrefs:
+            self.assertEqual(out.count(f'id="{h}"'), 1, h)
+
+    def test_script_never_pushes_history(self):
+        self.assertNotIn("pushState", build.SCRIPT)
+        self.assertIn("history.replaceState(history.state,'',location.pathname+location.search)", build.SCRIPT)
+
+    def run_js(self, init: dict) -> dict:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("本机没有 node，跳过页面脚本测试")
+        script = build.SCRIPT.replace("__MAP__", '{"全部":"p0"}').replace("__KEY__", "k")
+        code = f"var SCRIPT={json.dumps(script)},INIT={json.dumps(init)};" + ANCHOR_HARNESS
+        r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_old_hash_scrolls_then_cleared(self):
+        out = self.run_js({"hash": "#p0-wait", "search": "?card=%2Fx%2F%E7%8A%B6%E6%80%81.md"})
+        self.assertEqual(out["beforeReady"], [])  # 等 DOM 好了再滚
+        self.assertEqual(out["afterLoad"]["scroll"], ["p0-wait"])
+        self.assertEqual(out["afterLoad"]["focus"], [])  # 打开时不抢焦点（可能有 ?card= 面板）
+        self.assertEqual(out["afterLoad"]["url"], "/?card=%2Fx%2F%E7%8A%B6%E6%80%81.md")  # 只去锚点，?card= 保留
+
+    def test_no_hash_no_replace(self):
+        out = self.run_js({})
+        self.assertEqual(out["afterLoad"], {"scroll": [], "focus": [], "replace": [], "url": "/"})
+
+    def test_click_scrolls_without_hash_or_history(self):
+        out = self.run_js({})
+        self.assertTrue(out["top"])  # “未完成”格的 href="#"：回页顶，不留 “#”
+        self.assertTrue(out["plain"])
+        self.assertFalse(out["metaPrevented"])  # 修饰键交给浏览器（新标签页）
+        self.assertTrue(out["missing"])  # 目标不存在也不往地址栏加锚点
+        self.assertEqual(out["afterClick"]["scroll"], ["top:0,0", "p0-stuck"])
+        self.assertEqual(out["afterClick"]["focus"], [["p0-stuck", True, "-1"]])
+        self.assertEqual(out["afterClick"]["replace"], [])
+        self.assertEqual(out["afterClick"]["push"], 0)
+
+    def test_hashchange_also_cleared(self):
+        out = self.run_js({})
+        self.assertEqual(out["afterHashchange"], {"scroll": ["top:0,0", "p0-stuck", "p0-wait"], "url": "/"})
+
+
 if __name__ == "__main__":
     unittest.main()

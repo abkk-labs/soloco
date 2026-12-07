@@ -88,11 +88,13 @@ python3 board/serve.py --config <路径>  # 同 build.py
 
 ## 开机自启（出处：`board/自启动/安装.sh`、`卸载.sh`）
 
-用当前用户的 LaunchAgent `com.soloco.board`（不是 LaunchDaemon，不用 sudo）在登录时启动 `serve.py --port 8787`，崩溃后自动拉起（节流 30 秒）。
+用当前用户的 LaunchAgent `com.soloco.board`（不是 LaunchDaemon，不用 sudo）在登录时启动 `serve.py --port <端口>`（默认 8787），崩溃后自动拉起（节流 30 秒）。
 
 ```bash
 bash board/自启动/安装.sh                              # 安装（可重复运行，会先卸掉旧的）
 PYTHON=/绝对路径/python3 bash board/自启动/安装.sh       # 指定解释器（默认 PATH 里的 python3）
+SOLOCO_PORT=9000 bash board/自启动/安装.sh             # 指定端口（1024–65535 的整数，默认 8787；不合法时报错退出，已装的服务不动；不读通用的 PORT）
+DRY_RUN=1 SOLOCO_PORT=9000 bash board/自启动/安装.sh   # 演练：只把要生成的 plist 打印出来，不写文件、不动已装的服务（只认 DRY_RUN=1）
 bash board/自启动/卸载.sh                              # 卸载（可重复运行，日志保留）
 ```
 
@@ -104,6 +106,7 @@ launchctl kickstart -k gui/$(id -u)/com.soloco.board                            
 tail -f ~/Library/Logs/soloco-board.log                                              # 看日志
 ```
 
+- 端口被占用时，日志里会每 30 秒出现“端口 8787 用不了：… Address already in use”，用 `SOLOCO_PORT=…` 重装换端口。标签固定为 `com.soloco.board`，换端口重装会先卸掉旧的，不会留两个服务。
 - plist 由安装脚本在本机生成到 `~/Library/LaunchAgents/com.soloco.board.plist`，仓库里不放。原因：plist 里必须写本机绝对路径。
 - 日志 `~/Library/Logs/soloco-board.log`，**不轮转**。
 
@@ -113,7 +116,7 @@ tail -f ~/Library/Logs/soloco-board.log                                         
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 85 个测试（`test_build.py` 37 个、`test_serve.py` 48 个；其中解析进展记录时间的 7 个要用 node 跑页面代码，本机没有 node 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 100 个测试（`test_build.py` 43 个、`test_serve.py` 48 个、`test_install.py` 9 个；要用 node 跑页面代码的 10 个——解析进展记录时间 6 个、页内跳转 4 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded}/`，不要手改，改了生成脚本就重新生成。
 
 ### 截图对比（出处：`board/测试/截图对比/脚本/`、`board/开发说明-B04.md`）
