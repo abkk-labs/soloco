@@ -15,6 +15,11 @@
     "./soloco-architect",
     "./soloco-engineer",
     "./soloco-qa",
-    "./soloco-ops"
+    "./soloco-ops",
+    "./soloco-user",
+    "./soloco-content",
+    "./soloco-campaign",
+    "./soloco-data",
+    "./soloco-review"
   ]
 }

@@ -12,7 +12,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 PLUGIN = ROOT / ".claude-plugin" / "plugin.json"
 MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
-ROLES = {"lead", "pm", "designer", "architect", "engineer", "qa", "ops"}
+# 开发板块 7 位 + 运营板块 5 位（B35）。写成名单而不是只看磁盘：多出、少了、改名一个目录都会报出来。
+ROLES = {
+    "lead", "pm", "designer", "architect", "engineer", "qa", "ops",
+    "user", "content", "campaign", "data", "review",
+}
 
 
 def load(path: Path) -> dict:
@@ -25,12 +29,12 @@ class PluginManifestTest(unittest.TestCase):
         self.assertIsInstance(load(PLUGIN), dict)
         self.assertIsInstance(load(MARKETPLACE), dict)
 
-    def test_skills_list_exactly_the_seven_roles(self):
+    def test_skills_match_role_dirs(self):
         skills = load(PLUGIN)["skills"]
-        self.assertEqual(len(skills), 7)
-        self.assertEqual(len(set(skills)), 7, "skills 里有重复")
         on_disk = {p.name for p in ROOT.glob("soloco-*") if p.is_dir()}
         self.assertEqual({f"soloco-{r}" for r in ROLES}, on_disk)
+        self.assertEqual(len(skills), len(on_disk))
+        self.assertEqual(len(set(skills)), len(skills), "skills 里有重复")
         listed = set()
         for entry in skills:
             self.assertTrue(entry.startswith("./"), entry)

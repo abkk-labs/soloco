@@ -22,9 +22,9 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `soloco-*/` | 7 位员工：lead、pm、designer、architect、engineer、qa、ops。每位一个 `SKILL.md`（手册）和 `参考/`（模板、规范、踩坑清单） |
-| `scripts/link-skills.sh`、`scripts/link-skills.ps1` | 把 7 位员工链接到 AI 工具的技能目录（`.ps1` 是 Windows 版，未实测） |
-| `.claude-plugin/` | Claude Code 插件清单（B30）：`marketplace.json` 和 `plugin.json`，本仓库既是插件目录也是插件本身（`source: "./"`），`skills` 列出 7 个 `./soloco-*`；名字都是 `soloco`，作者只写组织名；不写 `version`，按提交算版本。装上后技能名带前缀 `soloco:soloco-<岗位>`；插件装的员工在缓存里，升级整份替换，不能放 `本地踩坑清单.md`；和链接方式同时装会出现两份。`claude plugin validate .` 应通过（允许“没写 version”“CLAUDE.md 不作为上下文”两类警告） |
+| `soloco-*/` | 12 位员工，分两个板块（B33–B35）：开发板块 lead、pm、designer、architect、engineer、qa、ops（lead 两个板块共用）；运营板块 user（用户运营）、content（内容运营）、campaign（活动运营）、data（数据运营）、review（审核）。每位一个 `SKILL.md`（手册）和 `参考/`（模板、规范、踩坑清单） |
+| `scripts/link-skills.sh`、`scripts/link-skills.ps1` | 把员工（目前 12 位，脚本按仓库里的 `soloco-*/` 目录自动发现）链接到 AI 工具的技能目录（`.ps1` 是 Windows 版，未实测） |
+| `.claude-plugin/` | Claude Code 插件清单（B30）：`marketplace.json` 和 `plugin.json`，本仓库既是插件目录也是插件本身（`source: "./"`），`skills` 列出全部 12 个 `./soloco-*`（`test_plugin.py` 核对它和磁盘目录、岗位名单一一对应，加岗位要三处一起改）；名字都是 `soloco`，作者只写组织名；不写 `version`，按提交算版本。装上后技能名带前缀 `soloco:soloco-<岗位>`；插件装的员工在缓存里，升级整份替换，不能放 `本地踩坑清单.md`；和链接方式同时装会出现两份。`claude plugin validate .` 应通过（允许“没写 version”“CLAUDE.md 不作为上下文”两类警告） |
 | `安装说明.md` | 写给 AI 照着执行的安装步骤（README“最快上手”那句话指向它）；命令和参数以 `scripts/link-skills.sh`、`scripts/link-skills.ps1`、`board/build.py`、`board/serve.py`、`board/自启动/` 下的安装和卸载脚本（`.sh`、`.ps1`）为准，这些脚本的参数改了要同步改它；“Windows 分支”是 Windows 的完整步骤；开头“先选装法”分 Claude Code 插件和链接两条路（B30）；最后的“手动安装”“进度看板”“只用看板，不装员工”三节写给自己动手的人（B25 从 README 下沉过来，README 对应小节只留一句和链接） |
 | `board/` | 进度看板：`build.py`、`serve.py`、`自启动/`、`测试/`、`示例/` |
 | `assets/` | README 首屏用的字标（`soloco-wordmark-light.svg` 浅色主题、`soloco-wordmark-dark.svg` 深色主题）和看板截图 `board-screenshot.png`（示例数据）；来源是 B24 官网设计。看板界面改了要重截：把 `board/build.py` 和 `board/示例/` 复制到临时目录，写一个只列示例目录的 `config.json`，运行 `python3 -B build.py --config config.json --now "2026-12-08 10:00"`，再用无头 Chrome 打开临时目录里生成的 `看板.html`，加 `--force-device-scale-factor=2 --window-size=1200,790 --screenshot=…` 截图（2400×1580，截到“已完成”区为止，不截“格式有误”区） |
@@ -32,7 +32,7 @@
 `scripts/link-skills.sh`（出处：脚本头部注释）：
 
 ```bash
-scripts/link-skills.sh                                 # 默认把 7 位全部链接到 ~/.claude/skills/
+scripts/link-skills.sh                                 # 默认把全部员工链接到 ~/.claude/skills/
 scripts/link-skills.sh ~/.codex/skills                 # 链接到别的工具的技能目录
 scripts/link-skills.sh --only lead,qa                  # 只链接列出的员工（岗位短名，逗号分隔）
 scripts/link-skills.sh --only lead,qa ~/.codex/skills  # 两者组合
@@ -101,6 +101,8 @@ python3 board/serve.py --config <路径>  # 同 build.py
 - 返工次数 ≥ 2；
 - **超过** `stale_days` 天没更新（默认 3）。天数按整天向下取整，正好 3 天不算，满 4 个整天才算。
 
+岗位按板块定义在 `build.py` 的 `SECTOR_ROLES` 一处（`STAGES`、`ROLE_INITIAL` 由它派生，服务模式面板的头像首字也由它注入）：项目负责人共用，开发 6 位、运营 5 位，共 12 个，“当前环节”写其中之一（旧名“总负责人”兼容）。“按环节”网格只显示有卡的板块：只有开发卡或没卡时和 B34 之前完全一样；两个板块都有卡时分“开发”“运营”两组，项目负责人列只在第一组出现（B34）。
+
 状态卡字段和取值见 `soloco-lead/参考/状态卡模板.md`，写错的卡会列进“格式有误”。状态为“已完成”的卡不检查“当前环节”（非空即可，B29）。
 
 ## 开机自启（出处：`board/自启动/安装.sh`、`卸载.sh`）
@@ -147,8 +149,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/卸载.ps1  
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 156 个测试（`test_build.py` 56 个、`test_serve.py` 49 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 4 个——检查两份插件清单能解析、`skills` 正好是 7 个有 `SKILL.md` 的员工目录；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 12 个——解析进展记录时间 6 个、页内跳转 4 个、主题切换 2 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
-- 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded}/`，不要手改，改了生成脚本就重新生成。
+- 167 个测试（`test_build.py` 66 个、`test_serve.py` 50 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 4 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 12 个——解析进展记录时间 6 个、页内跳转 4 个、主题切换 2 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded,mixed}/`（`mixed` 同时有开发和运营卡，B34），不要手改，改了生成脚本就重新生成。
 
 ## 不进仓库的文件（出处：`.gitignore` 注释）
 
