@@ -21,9 +21,12 @@ import argparse
 import html
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import unicodedata
+import webbrowser
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -71,7 +74,7 @@ def default_config_path() -> Path:
 def load_config(path: Path) -> dict:
     if not path.exists():
         sys.exit(f"找不到配置文件：{path}")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8-sig"))  # 容忍 Windows 编辑器加的 BOM
 
 
 def resolve(path_text: str, base: Path = BOARD_DIR) -> Path:
@@ -79,10 +82,27 @@ def resolve(path_text: str, base: Path = BOARD_DIR) -> Path:
     return path if path.is_absolute() else (base / path).resolve()
 
 
+def is_junction(path: str) -> bool:
+    """Windows 的目录联接（junction）。os.walk 只认符号链接，会钻进联接里；
+    看板和 macOS 上一样不跟随目录链接，所以联接要自己挑出来跳过。非 Windows 恒为 False。"""
+    if os.name != "nt":
+        return False
+    check = getattr(os.path, "isjunction", None)  # Python 3.12+
+    if check is not None:
+        return check(path)
+    try:  # 3.8–3.11：看重解析标签
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return bool(getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT) \
+        and getattr(st, "st_reparse_tag", None) == stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
 def find_cards(root: Path) -> list[Path]:
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        dirnames[:] = [d for d in dirnames
+                       if d not in SKIP_DIRS and not is_junction(os.path.join(dirpath, d))]
         for name in filenames:
             if unicodedata.normalize("NFC", name) == CARD_NAME:
                 found.append(Path(dirpath) / name)
@@ -105,7 +125,8 @@ def parse_front_matter(text: str) -> dict[str, str] | None:
 
 
 def read_card(path: Path, source: str = "") -> Card:
-    text = path.read_text(encoding="utf-8")
+    # utf-8-sig：Windows 上记事本、PowerShell 5.1 存的 UTF-8 文件可能带 BOM，不去掉的话第一行就不是 ---
+    text = path.read_text(encoding="utf-8-sig")
     if not text.strip():
         return Card(path, {}, ["文件为空"], source=source)
     fields = parse_front_matter(text)
@@ -160,9 +181,42 @@ def esc(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
-def file_href(path: Path) -> str:
+def file_href(path: Path, windows: bool = os.name == "nt") -> str:
     # 与 JS 的 encodeURI 一致的保留字符
-    return "file://" + quote(str(path), safe="/:;,?@&=+$-_.!~*'()#")
+    safe = "/:;,?@&=+$-_.!~*'()#"
+    if windows:  # C:\a\b → file:///C:/a/b；\\server\share\a → file://server/share/a
+        text = str(path).replace("\\", "/")
+        return ("file:" if text.startswith("//") else "file:///") + quote(text, safe=safe)
+    return "file://" + quote(str(path), safe=safe)
+
+
+def utf8_stdio() -> None:
+    """Windows 上输出被管道或文件接走、又没开 UTF-8 模式时，Python 用本地代码页（英文系统是 cp1252），
+    打印中文会直接报 UnicodeEncodeError。统一改成 UTF-8。其他系统不动。"""
+    if os.name != "nt":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure") \
+                and (stream.encoding or "").lower().replace("-", "") != "utf8":
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def open_in_browser(path: Path, platform: str | None = None) -> None:
+    """--open：按平台用默认浏览器打开生成的页面。macOS 仍用 open 命令（行为不变）。"""
+    platform = platform or sys.platform
+    if platform == "darwin":
+        subprocess.run(["open", str(path)], check=False)
+    elif platform == "win32":
+        try:
+            os.startfile(str(path))  # noqa: 只有 Windows 有；按 .html 的文件关联打开（一般是默认浏览器）
+        except OSError as e:  # 没有 .html 文件关联等情况
+            print(f"没能自动打开浏览器（{getattr(e, 'strerror', None) or e}），请手动用浏览器打开：{path}")
+    else:
+        opener = shutil.which("xdg-open")
+        if opener:
+            subprocess.run([opener, str(path)], check=False)
+        elif not webbrowser.open(path.as_uri()):
+            print(f"没能自动打开浏览器，请手动打开：{path}")
 
 
 def initial(name: str, two: bool = False) -> str:
@@ -972,6 +1026,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
+    utf8_stdio()
     args = parse_args(sys.argv[1:] if argv is None else argv)
     config_path = Path(args.config).expanduser().resolve() if args.config else default_config_path()
     config = load_config(config_path)
@@ -996,7 +1051,7 @@ def main(argv: list[str] | None = None) -> None:
     for m in missing:
         print(f"找不到项目路径，已跳过：{m.path}")
     if args.open:
-        subprocess.run(["open", str(OUTPUT_PATH)], check=False)
+        open_in_browser(OUTPUT_PATH)
 
 
 if __name__ == "__main__":

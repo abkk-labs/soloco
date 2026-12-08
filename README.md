@@ -15,7 +15,7 @@
 ```
 
 - **需要什么**：一个能在你电脑上执行命令的 AI 工具，例如 Claude Code 桌面版、Codex 这类。网页上的聊天窗口执行不了命令，装不了。
-- **支持的系统**：macOS 验证过；Linux 理论上可用，没有验证；开机自动打开看板只支持 macOS；Windows 没有验证。
+- **支持的系统**：macOS 验证过；Linux 理论上可用，没有验证；Windows 有对应的 PowerShell 脚本（员工安装、开机自启），但还没有在真机上实测，遇到问题请[反馈](https://github.com/abkk-labs/soloco/issues)。开机自启有 macOS 和 Windows 两个版本，Linux 没有。
 - **会装什么**：把 7 位员工链接到 AI 工具的技能目录，可选配好进度看板。不会改系统设置，不需要管理员密码。macOS 第一次用 `git` 时可能弹出“安装命令行开发者工具”，这是系统自带的，点“安装”就行。
 - 想自己动手，见后面的[手动安装](#手动安装)；AI 具体会做哪些事，见 [`安装说明.md`](安装说明.md)。
 
@@ -130,6 +130,13 @@ scripts/link-skills.sh --only lead,qa                  # 只装项目负责人�
 scripts/link-skills.sh --only lead,qa ~/.codex/skills  # 装到其他工具
 ```
 
+Windows（未实测）用 PowerShell 版，参数和规则相同，在技能目录里建的是目录联接（junction），不需要管理员。`-ExecutionPolicy Bypass` 只对这一次运行生效：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/link-skills.ps1                                  # 全部装到 $HOME\.claude\skills
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/link-skills.ps1 -Only lead,qa $HOME\.codex\skills  # 只装几位、装到其他工具
+```
+
 岗位名写错时脚本报错、列出可用名字，一个都不链接。技能目录里已有同名的普通文件或文件夹时跳过，不覆盖。
 
 什么时候会用到员工：只有你明确要按 SoloCo 工作时，比如输入 `/soloco-pm` 这样的技能名、说“按 SoloCo 来做”，或者任务包里写了“先加载技能 soloco-<岗位>”。没提 SoloCo 的普通写代码、测试、设计请求一般不会用到它们，和你已有的技能、规矩并存时一般不会抢活。这是靠员工简介（`SKILL.md` 开头的 `description`）告诉 AI 什么时候用、什么时候不用，是给 AI 的提示，不是硬开关。
@@ -155,6 +162,15 @@ SOLOCO_PORT=9000 bash board/自启动/安装.sh   # 换端口（1024–65535）�
 ```
 
 端口被占用时，日志 `~/Library/Logs/soloco-board.log` 里会反复出现“端口 8787 用不了：… Address already in use”，用 `SOLOCO_PORT=…` 重装换个端口。
+
+Windows（未实测）用当前用户的“任务计划程序”任务 `SoloCoBoard`，登录后在后台运行，不弹命令行窗口，不需要管理员：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/安装.ps1              # 默认端口 8787；卸载用 board/自启动/卸载.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/安装.ps1 -Port 9000   # 换端口；-DryRun 只打印要注册的任务
+```
+
+日志在 `%LOCALAPPDATA%\SoloCo\soloco-board.log`。Windows 上 Python 的命令一般是 `python` 或 `py -3`，下文的 `python3` 换成它。
 
 ### 接入自己的项目
 

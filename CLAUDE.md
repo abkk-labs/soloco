@@ -23,8 +23,8 @@
 | 路径 | 内容 |
 | --- | --- |
 | `soloco-*/` | 7 位员工：lead、pm、designer、architect、engineer、qa、ops。每位一个 `SKILL.md`（手册）和 `参考/`（模板、规范、踩坑清单） |
-| `scripts/link-skills.sh` | 把 7 位员工链接到 AI 工具的技能目录 |
-| `安装说明.md` | 写给 AI 照着执行的安装步骤（README“最快上手”那句话指向它）；命令和参数以 `scripts/link-skills.sh`、`board/build.py`、`board/serve.py`、`board/自启动/安装.sh`、`board/自启动/卸载.sh` 为准，这些脚本的参数改了要同步改它 |
+| `scripts/link-skills.sh`、`scripts/link-skills.ps1` | 把 7 位员工链接到 AI 工具的技能目录（`.ps1` 是 Windows 版，未实测） |
+| `安装说明.md` | 写给 AI 照着执行的安装步骤（README“最快上手”那句话指向它）；命令和参数以 `scripts/link-skills.sh`、`scripts/link-skills.ps1`、`board/build.py`、`board/serve.py`、`board/自启动/` 下的安装和卸载脚本（`.sh`、`.ps1`）为准，这些脚本的参数改了要同步改它；文末“Windows 分支”是 Windows 的完整步骤 |
 | `board/` | 进度看板：`build.py`、`serve.py`、`自启动/`、`测试/`、`示例/`、`设计稿/`，以及 B01–B04 的任务包和开发说明 |
 | `docs/reports/` | 任务记录（状态卡、任务包、开发说明），见下面“任务记录约定” |
 
@@ -38,6 +38,14 @@ scripts/link-skills.sh --only lead,qa ~/.codex/skills  # 两者组合
 ```
 
 对每个选中的 `soloco-*/` 建符号链接；目标已存在且不是链接时跳过并提示，不覆盖。`--only` 里有写错的岗位名时报错、列出可用名字、退出码 1，一个都不链接。
+
+Windows 版 `scripts/link-skills.ps1`（出处：脚本头部注释；B23，Windows 未实测）：参数、提示文字、退出码（错名 1、参数不对 2）、跳过规则和 `.sh` 一致，`-Only` 也认 `--only`、`--only=`；默认目标 `$HOME\.claude\skills`；建的是目录联接（junction），不需要管理员和开发者模式；替换旧链接只删联接本身（`[IO.Directory]::Delete`），不用 `Remove-Item`。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/link-skills.ps1 -Only lead,qa $HOME\.codex\skills
+```
+
+- 规矩：`.ps1` 文件一律 UTF-8 带 BOM，只用 Windows PowerShell 5.1 有的语法（`test_windows.py` 有静态检查）。原因：5.1 读不带 BOM 的文件按本地代码页解析，中文会乱；Windows 自带的是 5.1，不是 7。
 
 ## 进度看板
 
@@ -53,7 +61,9 @@ python3 board/build.py --open   # 生成后用浏览器打开
 - `--config <路径>`：指定配置文件。配置里的相对路径按配置文件所在目录解析。
 - `--now "YYYY-MM-DD HH:MM"`：固定“现在”，让“卡住”判断可重复。
 
-输出固定写到 `board/看板.html`（`OUTPUT_PATH`）。做截图对比这类实验时，把 `build.py` 复制到临时目录再跑，免得覆盖本机看板读的文件。
+输出固定写到 `board/看板.html`（`OUTPUT_PATH`）。做截图对比这类实验时，把 `build.py` 复制到临时目录再跑，免得覆盖本机看板读的文件。`--open` 按平台打开（`open_in_browser`）：macOS 用 `open`，Windows 用 `os.startfile`（没有 .html 文件关联等出错时提示手动打开），其他系统用 `xdg-open`，没有就用 `webbrowser`。
+
+跨平台细节（出处：`build.py` 的 `is_junction`、`file_href`、`utf8_stdio`，B23）：配置和状态卡按 `utf-8-sig` 读，带 BOM 也行；Windows 上不进目录联接（和 macOS 上不跟随目录符号链接一致）；静态页卡片链接在 Windows 上是 `file:///C:/…`；Windows 上输出改成 UTF-8，免得打印中文报错。
 
 ### serve.py：本地小服务（出处：`board/serve.py` 文件头注释、`HOST`、`DEFAULT_PORT`、`POLL_MS`）
 
@@ -71,6 +81,7 @@ python3 board/serve.py --config <路径>  # 同 build.py
   - `GET /fingerprint`：状态卡指纹（纯文本）。页面在前台时每 30 秒问一次，变了才重新加载。
   - `GET /detail?path=…`：点卡片打开的详情面板要的数据（JSON：字段、卡住原因、格式错误、正文、同目录文件的名字和修改时间，不含文件内容）。只放行配置里项目目录下、文件名为 `状态.md` 的文件，路径先规范化再判断，其余一律 404。
 - 安全：Host 头不是 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求一律 403（防 DNS 重绑定）。原因：服务能读本机项目目录，不能让别的网页借浏览器读到。
+- Windows 上 `/detail` 先做纯字符串检查（`windows_raw_ok`）再碰文件系统：只放行盘符绝对路径，以及字面上在配置的 UNC 项目目录里的 UNC 路径；`\\?\`、`\\.\`、`\??\`、无盘符的 `\foo`、其他 UNC 一律 404。原因：对 UNC 路径做 `realpath` 会去连那台主机，可能把 Windows 登录凭据的哈希发出去。
 
 ### 配置分工（出处：`board/build.py` 的 `CONFIG_PATH`、`CONFIG_LOCAL_PATH` 和文件头注释，`.gitignore`）
 
@@ -111,13 +122,27 @@ tail -f ~/Library/Logs/soloco-board.log                                         
 - plist 由安装脚本在本机生成到 `~/Library/LaunchAgents/com.soloco.board.plist`，仓库里不放。原因：plist 里必须写本机绝对路径。
 - 日志 `~/Library/Logs/soloco-board.log`，**不轮转**。
 
+### Windows 版（出处：`board/自启动/安装.ps1`、`卸载.ps1`、`win_task.py`；B23，Windows 未实测）
+
+当前用户的“任务计划程序”任务 `SoloCoBoard`（根目录 `\`，登录触发，`InteractiveToken` + `LeastPrivilege`，不需要管理员）。动作是 `pythonw.exe board\自启动\win_task.py run --port <端口> --log <日志>`：不弹窗口，在本进程里跑 `serve.main`，退出后记一行、30 秒后重起（对齐 `KeepAlive` + `ThrottleInterval 30`）；任务另设失败重启（每 1 分钟，最多 999 次）和不限运行时长（默认 72 小时会被杀）。任务 XML 由 `win_task.py xml` 生成，只含 ASCII。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/安装.ps1                 # 安装（可重复运行，先停掉并删掉旧任务）
+powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/安装.ps1 -Port 9000      # 端口规则同 SOLOCO_PORT；也认环境变量 SOLOCO_PORT
+powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/安装.ps1 -Python C:\…\python.exe   # 指定 Python（默认依次试 py -3、python、python3，要 3.8+）
+powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/安装.ps1 -DryRun         # 演练：只打印任务，不改系统（也认 DRY_RUN=1）
+powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/卸载.ps1                 # 卸载（可重复运行，日志保留）
+```
+
+日志 `%LOCALAPPDATA%\SoloCo\soloco-board.log`，**不轮转**。
+
 ## 测试（出处：`board/测试/`）
 
 ```bash
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 100 个测试（`test_build.py` 43 个、`test_serve.py` 48 个、`test_install.py` 9 个；要用 node 跑页面代码的 10 个——解析进展记录时间 6 个、页内跳转 4 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 138 个测试（`test_build.py` 43 个、`test_serve.py` 48 个、`test_install.py` 9 个、`test_windows.py` 38 个；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 10 个——解析进展记录时间 6 个、页内跳转 4 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded}/`，不要手改，改了生成脚本就重新生成。
 
 ### 截图对比（出处：`board/测试/截图对比/脚本/`、`board/开发说明-B04.md`）
@@ -163,4 +188,5 @@ python3 -B -m unittest discover -s board/测试
 - 读卡时文件刚好被删，文案是系统英文原文“读取失败：No such file or directory”，没有中文化。（出处：`docs/reports/2026-12-08-B07-读卡两处修复/` 测试复核）
 - 自启日志 `~/Library/Logs/soloco-board.log` 不轮转；端口被长期占用时每 30 秒写两行，会一直增长。
 - “真正重新登录后自动启动”没有实测，只验证过 `launchctl bootstrap` 加载时 `RunAtLoad` 生效。
+- Windows 版（`link-skills.ps1`、`自启动/*.ps1`、`win_task.py`、看板的 Windows 分支）没有在 Windows 上实测，本机没有 Windows 和 PowerShell。实测清单见 `docs/reports/2026-12-08-B23-Windows适配/开发说明.md`。
 - 本机 Homebrew Python 的 `pyexpat` 和系统 `libexpat` 不匹配，导入 `plistlib` 等 XML 模块会报 `Symbol not found`，所以安装脚本手写 plist XML。修法：`brew reinstall python@3.15` 或升级。（出处：`board/开发说明-B02.md` 开机自启一节）

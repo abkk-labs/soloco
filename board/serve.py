@@ -26,7 +26,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import ntpath
 import os
+import re
 import sys
 import threading
 import unicodedata
@@ -293,7 +295,7 @@ function render(d){
   kids.push(locView(d.rel,d.full));
   return kids;
 }
-function known(path){var k=CARDS[path];return k?{p:k[0],n:k[1],rel:k[2]}:{p:'',n:path.split('/').slice(-2,-1)[0]||'',rel:'状态.md'};}
+function known(path){var k=CARDS[path];return k?{p:k[0],n:k[1],rel:k[2]}:{p:'',n:path.split(/[\\/]/).slice(-2,-1)[0]||'',rel:'状态.md'};}
 function load(path,opts){
   opts=opts||{};var my=++seq,k=known(path);clearTimeout(t150);if(ctl)try{ctl.abort();}catch(e){}
   ctl=window.AbortController?new AbortController():null;var timer=setTimeout(function(){if(ctl)ctl.abort();},10000);
@@ -364,7 +366,7 @@ class ConfigError(Exception):
 def load_config(path: Path) -> dict:
     """每次请求都重读；读不了时抛 ConfigError（不像 build.load_config 那样直接退出进程）。"""
     try:
-        config = json.loads(path.read_text(encoding="utf-8"))
+        config = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         raise ConfigError(f"找不到配置文件：{path}")
     except (OSError, UnicodeDecodeError, ValueError) as e:
@@ -509,7 +511,7 @@ def card_detail(real: Path, config_path: Path, now: datetime | None = None) -> d
         data["kind"] = "readfail"
         return data
     try:
-        text = real.read_text(encoding="utf-8")
+        text = real.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as e:  # 两次读取之间文件变了
         data.update(kind="readfail", errors=[f"读取失败：{getattr(e, 'strerror', None) or type(e).__name__}"])
         return data
@@ -532,11 +534,39 @@ def _nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text)
 
 
-def _inside(path: str, root: str) -> bool:
+def _inside(path: str, root: str, mod=os.path) -> bool:
+    """path 在 root 里（或就是 root）。不同盘符、一个绝对一个相对时 commonpath 抛 ValueError，算不在。
+    Windows 下 ntpath.commonpath 比较时不分大小写，但返回值保留 path 的大小写，所以这里的 == 是区分大小写的：
+    大小写不一致一律不算在里面（偏严）。两边都先经过 realpath，真实存在的路径大小写会被规范成一样。"""
     try:
-        return os.path.commonpath([path, root]) == root
+        return mod.commonpath([path, root]) == root
     except ValueError:
         return False
+
+
+IS_WINDOWS = os.name == "nt"
+_DRIVE_ABS = re.compile(r"[A-Za-z]:[\\/]")
+
+
+def windows_raw_ok(raw: str, roots: list[str]) -> bool:
+    r"""Windows 下碰文件系统之前的纯字符串检查（默认拒绝），只放行两种写法：
+    1. 盘符开头的绝对路径 C:\…；
+    2. UNC 路径 \\服务器\共享\…，且字面上就在某个配置的项目目录里（项目本身放在网络共享上时）。
+    其余一律拒绝：\\?\、\\.\ 设备路径，\??\ 这类 NT 路径，只有根没有盘符的 \foo，
+    以及不在项目目录里的 UNC。原因：对 UNC 路径做 realpath / isfile 会去连那台主机，
+    恶意网页让浏览器请求 /detail?path=\\恶意主机\x 就可能把 Windows 登录凭据的哈希发出去。"""
+    if _DRIVE_ABS.match(raw):
+        return True
+    if raw[:2] not in ("\\\\", "//", "\\/", "/\\"):
+        return False
+    norm = ntpath.normcase(ntpath.normpath(raw))
+    if norm.startswith(("\\\\?\\", "\\\\.\\")):
+        return False
+    for root in roots:
+        r = ntpath.normcase(ntpath.normpath(root))
+        if r.startswith("\\\\") and not r.startswith(("\\\\?\\", "\\\\.\\")) and _inside(norm, r, ntpath):
+            return True
+    return False
 
 
 def allowed_card(raw: str, config_path: Path) -> Path | None:
@@ -544,17 +574,20 @@ def allowed_card(raw: str, config_path: Path) -> Path | None:
     if not raw or "\0" in raw or not os.path.isabs(raw):
         return None
     try:
+        config = load_config(config_path)
+    except ConfigError:
+        return None
+    roots = project_roots(config, config_path)
+    if IS_WINDOWS and not windows_raw_ok(raw, [str(r) for r in roots]):
+        return None  # 先做纯字符串检查，过了才碰文件系统
+    try:
         real = os.path.realpath(raw)  # 解析 .. 和符号链接
     except (OSError, ValueError):
         return None
     if _nfc(os.path.basename(real)) != build.CARD_NAME or not os.path.isfile(real):
         return None
-    try:
-        config = load_config(config_path)
-    except ConfigError:
-        return None
     real_n = _nfc(real)
-    for root in project_roots(config, config_path):
+    for root in roots:
         if not root.exists():
             continue
         root_real = _nfc(os.path.realpath(root))
@@ -649,6 +682,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
+    build.utf8_stdio()
     args = parse_args(sys.argv[1:] if argv is None else argv)
     config_path = Path(args.config).expanduser().resolve() if args.config else build.default_config_path()
     now = None
