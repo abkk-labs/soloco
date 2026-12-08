@@ -178,6 +178,37 @@ class LegacyStageTest(Base):
         self.assertIn(">项</span>项目负责人</span>", out)  # 等你决定行的岗位徽标
 
 
+class DoneStageTest(Base):
+    """B29：状态为“已完成”时，当前环节写什么都放行；未完成或状态写错时照旧校验。"""
+
+    def test_done_with_any_stage_is_valid(self):
+        for i, stage in enumerate(("完成", "已完成", "—")):
+            c = self.card(f"a{i}", 状态="已完成", 当前环节=stage)
+            self.assertEqual(c.errors, [])
+            self.assertEqual(c.field_errors, {})
+            self.assertEqual(c.fields["当前环节"], stage)
+
+    def test_open_with_done_stage_still_errors(self):
+        c = self.card("b", 当前环节="完成")
+        self.assertEqual(c.errors, ["当前环节「完成」不是 7 个岗位之一"])
+        self.assertEqual(c.field_errors, {"当前环节": "不是岗位之一"})
+
+    def test_bad_status_does_not_release_stage(self):
+        c = self.card("c", 状态="完成了", 当前环节="完成")
+        self.assertEqual(c.errors, ["当前环节「完成」不是 7 个岗位之一", "状态 取值「完成了」不在可选范围内"])
+        self.assertEqual(c.field_errors, {"当前环节": "不是岗位之一", "状态": "不在可选范围"})
+
+    def test_done_card_listed_not_in_columns(self):
+        cards = [self.card("a", 任务="做完了", 状态="已完成", 当前环节="完成"), self.card("b", 任务="在做")]
+        tasks = [build.make_task(c, NOW, 3, {}) for c in cards]
+        cols = build.build_columns([t for t in tasks if not t.done], {"wait": "w", "stuck": "s"})
+        self.assertEqual(sum(c.count for c in cols), 1)
+        out = self.render(cards)
+        done = out.split('-done"', 1)[1]
+        self.assertIn("做完了", done)
+        self.assertEqual([c for c in cards if c.errors], [])
+
+
 class ProjectOrderTest(Base):
     """B13：项目筛选按名字字母顺序（不区分大小写），“全部”固定第一，与配置书写顺序无关。"""
 

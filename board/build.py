@@ -145,7 +145,8 @@ def read_card(path: Path, source: str = "") -> Card:
     if tier and tier not in TIERS:
         card.errors.append(f"档位 写成了「{tier}」，应为 {' / '.join(TIERS)}")
         fe["档位"] = "不在可选范围"
-    if stage and stage not in STAGES:
+    # 已完成的任务不在任何人手上，当前环节写什么（“完成”“—”等）都放行（B29）；状态写错时不放行
+    if stage and stage not in STAGES and status != "已完成":
         card.errors.append(f"当前环节「{stage}」不是 {len(STAGES)} 个岗位之一")
         fe["当前环节"] = "不是岗位之一"
     if status and status not in STATUSES:

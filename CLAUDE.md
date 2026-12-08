@@ -100,7 +100,7 @@ python3 board/serve.py --config <路径>  # 同 build.py
 - 返工次数 ≥ 2；
 - **超过** `stale_days` 天没更新（默认 3）。天数按整天向下取整，正好 3 天不算，满 4 个整天才算。
 
-状态卡字段和取值见 `soloco-lead/参考/状态卡模板.md`，写错的卡会列进“格式有误”。
+状态卡字段和取值见 `soloco-lead/参考/状态卡模板.md`，写错的卡会列进“格式有误”。状态为“已完成”的卡不检查“当前环节”（非空即可，B29）。
 
 ## 开机自启（出处：`board/自启动/安装.sh`、`卸载.sh`）
 
@@ -146,7 +146,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/卸载.ps1  
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 148 个测试（`test_build.py` 52 个、`test_serve.py` 49 个、`test_install.py` 9 个、`test_windows.py` 38 个；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 12 个——解析进展记录时间 6 个、页内跳转 4 个、主题切换 2 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 152 个测试（`test_build.py` 56 个、`test_serve.py` 49 个、`test_install.py` 9 个、`test_windows.py` 38 个；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 12 个——解析进展记录时间 6 个、页内跳转 4 个、主题切换 2 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded}/`，不要手改，改了生成脚本就重新生成。
 
 ## 不进仓库的文件（出处：`.gitignore` 注释）
