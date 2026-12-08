@@ -24,8 +24,9 @@
 | --- | --- |
 | `soloco-*/` | 7 位员工：lead、pm、designer、architect、engineer、qa、ops。每位一个 `SKILL.md`（手册）和 `参考/`（模板、规范、踩坑清单） |
 | `scripts/link-skills.sh`、`scripts/link-skills.ps1` | 把 7 位员工链接到 AI 工具的技能目录（`.ps1` 是 Windows 版，未实测） |
-| `安装说明.md` | 写给 AI 照着执行的安装步骤（README“最快上手”那句话指向它）；命令和参数以 `scripts/link-skills.sh`、`scripts/link-skills.ps1`、`board/build.py`、`board/serve.py`、`board/自启动/` 下的安装和卸载脚本（`.sh`、`.ps1`）为准，这些脚本的参数改了要同步改它；文末“Windows 分支”是 Windows 的完整步骤 |
+| `安装说明.md` | 写给 AI 照着执行的安装步骤（README“最快上手”那句话指向它）；命令和参数以 `scripts/link-skills.sh`、`scripts/link-skills.ps1`、`board/build.py`、`board/serve.py`、`board/自启动/` 下的安装和卸载脚本（`.sh`、`.ps1`）为准，这些脚本的参数改了要同步改它；“Windows 分支”是 Windows 的完整步骤；最后的“手动安装”“进度看板”“只用看板，不装员工”三节写给自己动手的人（B25 从 README 下沉过来，README 对应小节只留一句和链接） |
 | `board/` | 进度看板：`build.py`、`serve.py`、`自启动/`、`测试/`、`示例/`、`设计稿/`，以及 B01–B04 的任务包和开发说明 |
+| `assets/` | README 首屏用的字标（`soloco-wordmark-light.svg` 浅色主题、`soloco-wordmark-dark.svg` 深色主题）和看板截图 `board-screenshot.png`（示例数据）；来源是 B24 官网设计，看板界面改了要重截（步骤见 `docs/reports/2026-12-08-B24-官网/设计/设计交付包.md` 第 12 节） |
 | `docs/reports/` | 任务记录（状态卡、任务包、开发说明），见下面“任务记录约定” |
 
 `scripts/link-skills.sh`（出处：脚本头部注释）：
