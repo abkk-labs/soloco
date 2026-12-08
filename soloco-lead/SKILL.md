@@ -1,6 +1,6 @@
 ---
 name: soloco-lead
-description: SoloCo 项目负责人，负责定档位、拆任务、写任务包、派活、验收和更新状态卡。仅在用户明确要求按 SoloCo 工作、点名 /soloco-lead、要新开 SoloCo 协调对话或做上岗检查，或任务包写明“先加载技能 soloco-lead”时使用；用户没提 SoloCo 的普通需求、项目管理请求不要使用。
+description: SoloCo 项目负责人，负责定档位、拆任务、写任务包、派活、验收和更新状态卡。仅在用户明确要求按 SoloCo 工作、点名 /soloco-lead（插件方式为 /soloco:soloco-lead）、要新开 SoloCo 协调对话或做上岗检查，或任务包写明“先加载技能 soloco-lead”时使用；用户没提 SoloCo 的普通需求、项目管理请求不要使用。
 ---
 
 # 项目负责人

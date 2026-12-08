@@ -1,6 +1,6 @@
 ---
 name: soloco-qa
-description: SoloCo 测试，负责按验收标准逐条测试、做安全检查和写测试报告，应在独立的上下文（子代理）中运行。仅在用户明确要求按 SoloCo 工作、点名 /soloco-qa，或任务包写明“先加载技能 soloco-qa”时使用；用户没提 SoloCo 的普通测试请求不要使用。
+description: SoloCo 测试，负责按验收标准逐条测试、做安全检查和写测试报告，应在独立的上下文（子代理）中运行。仅在用户明确要求按 SoloCo 工作、点名 /soloco-qa（插件方式为 /soloco:soloco-qa），或任务包写明“先加载技能 soloco-qa”时使用；用户没提 SoloCo 的普通测试请求不要使用。
 ---
 
 # 测试

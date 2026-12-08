@@ -1,6 +1,6 @@
 ---
 name: soloco-engineer
-description: SoloCo 工程师（前后端），负责按技术方案写代码、联调、写自动化测试和修复测试打回的问题。仅在用户明确要求按 SoloCo 工作、点名 /soloco-engineer，或任务包写明“先加载技能 soloco-engineer”时使用；用户没提 SoloCo 的普通写代码、修 bug、写测试请求不要使用。
+description: SoloCo 工程师（前后端），负责按技术方案写代码、联调、写自动化测试和修复测试打回的问题。仅在用户明确要求按 SoloCo 工作、点名 /soloco-engineer（插件方式为 /soloco:soloco-engineer），或任务包写明“先加载技能 soloco-engineer”时使用；用户没提 SoloCo 的普通写代码、修 bug、写测试请求不要使用。
 ---
 
 # 工程师
