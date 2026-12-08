@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""按设计稿 demo（board/设计稿/Board.dc.html 里的 data() 函数）生成四套测试状态卡。
+"""按看板设计稿 demo（Board.dc.html 里的 data() 函数，设计稿不进仓库）的数据生成四套测试状态卡。
 
     python3 board/测试/生成测试数据.py
 

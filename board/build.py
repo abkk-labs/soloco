@@ -326,7 +326,7 @@ def make_task(card: Card, now: datetime, stale_days: int, initials: dict[str, st
 
 
 # ---------------------------------------------------------------- HTML 片段
-# 结构和内联样式数值照抄 board/设计稿/Board.dc.html；随宽度变化的部分用 class + @media。
+# 结构和内联样式数值照抄看板设计稿（Board.dc.html，设计稿不进仓库）；随宽度变化的部分用 class + @media。
 
 SEG_TRACK = "display:inline-flex;padding:2px;border-radius:7px;background:var(--seg-track);gap:2px;"
 SEG_BTN = "appearance:none;border:0;height:22px;border-radius:5px;font:inherit;font-size:12px;font-weight:500;"

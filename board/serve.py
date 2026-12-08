@@ -59,7 +59,7 @@ document.addEventListener('visibilitychange',function(){if(!document.hidden)chec
 
 
 # ---------------------------------------------------------------- 卡片详情面板（只在服务模式下注入）
-# 视觉照抄 board/设计稿/DetailDemo.dc.html（右侧抽屉）；随宽度变化的部分用 class + @media，断点与看板一致。
+# 视觉照抄卡片详情面板设计稿（DetailDemo.dc.html，右侧抽屉，设计稿不进仓库）；随宽度变化的部分用 class + @media，断点与看板一致。
 PANEL_CSS = """
 .dp{position:fixed;inset:0;z-index:2147483000;font:13px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Helvetica Neue',sans-serif;color:var(--fg);-webkit-font-smoothing:antialiased;text-align:left}
 .dp[hidden]{display:none!important}

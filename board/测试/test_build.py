@@ -588,7 +588,7 @@ class ThemeTest(Base):
         self.assertEqual(out["click1"], "dark")
 
     def test_text_contrast(self):
-        # 正文和状态文字在两套主题里都 ≥ 4.5:1；占位灰（fg4）、蓝色按钮字照设计稿，不在此列（见开发说明）
+        # 正文和状态文字在两套主题里都 ≥ 4.5:1；占位灰（fg4）、蓝色按钮字照设计稿原值，不在此列
         for theme in (build.THEME_LIGHT, build.THEME_DARK):
             for fg, bg in (("fg", "bg"), ("fg", "card"), ("fg", "lane"), ("fg2", "card"), ("fg2", "bg"), ("fg3", "card"), ("fg3", "bg"),
                            ("red-t", "card"), ("red-t", "red-bg"), ("ask-fg", "ask-bg"), ("org-h", "ask-bg"), ("red-h", "red-bg"),
