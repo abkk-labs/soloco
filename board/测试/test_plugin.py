@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import json
+import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 PLUGIN = ROOT / ".claude-plugin" / "plugin.json"
 MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
+CHANGELOG = ROOT / "更新记录.md"
 # 开发板块 7 位 + 运营板块 5 位（B35）。写成名单而不是只看磁盘：多出、少了、改名一个目录都会报出来。
 ROLES = {
     "lead", "pm", "designer", "architect", "engineer", "qa", "ops",
@@ -62,6 +64,28 @@ class PluginManifestTest(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("@", text, f"{path.name} 里不该有邮箱")
             self.assertNotIn('"email"', text)
+
+
+class VersionTest(unittest.TestCase):
+    """B36：plugin.json 标了 version 后，用户只在版本号变了时才收到更新。
+    发版忘改版本号，或更新记录没跟上，用户就收不到更新、或看不到更新了什么。"""
+
+    def test_plugin_has_version(self):
+        version = load(PLUGIN).get("version")
+        self.assertIsInstance(version, str)
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+
+    def test_changelog_top_version_matches_plugin(self):
+        text = CHANGELOG.read_text(encoding="utf-8")
+        headings = re.findall(r"^## ([0-9][0-9A-Za-z.-]*)", text, flags=re.MULTILINE)
+        self.assertTrue(headings, "更新记录.md 里没有版本小节")
+        self.assertEqual(headings[0], load(PLUGIN)["version"],
+                         "更新记录.md 最上面的版本号要和 plugin.json 的 version 一致")
+
+    def test_marketplace_has_no_version(self):
+        # 版本只在 plugin.json 写一处；marketplace 里再写一份容易两边不一致
+        for entry in load(MARKETPLACE)["plugins"]:
+            self.assertNotIn("version", entry)
 
 
 if __name__ == "__main__":

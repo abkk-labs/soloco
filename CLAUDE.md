@@ -24,7 +24,7 @@
 | --- | --- |
 | `soloco-*/` | 12 位员工，分两个板块（B33–B35）：开发板块 lead、pm、designer、architect、engineer、qa、ops（lead 两个板块共用）；运营板块 user（用户运营）、content（内容运营）、campaign（活动运营）、data（数据运营）、review（审核）。每位一个 `SKILL.md`（手册）和 `参考/`（模板、规范、踩坑清单） |
 | `scripts/link-skills.sh`、`scripts/link-skills.ps1` | 把员工（目前 12 位，脚本按仓库里的 `soloco-*/` 目录自动发现）链接到 AI 工具的技能目录（`.ps1` 是 Windows 版，未实测） |
-| `.claude-plugin/` | Claude Code 插件清单（B30）：`marketplace.json` 和 `plugin.json`，本仓库既是插件目录也是插件本身（`source: "./"`），`skills` 列出全部 12 个 `./soloco-*`（`test_plugin.py` 核对它和磁盘目录、岗位名单一一对应，加岗位要三处一起改）；名字都是 `soloco`，作者只写组织名；不写 `version`，按提交算版本。装上后技能名带前缀 `soloco:soloco-<岗位>`；插件装的员工在缓存里，升级整份替换，不能放 `本地踩坑清单.md`；和链接方式同时装会出现两份。`claude plugin validate .` 应通过（允许“没写 version”“CLAUDE.md 不作为上下文”两类警告） |
+| `.claude-plugin/` | Claude Code 插件清单（B30）：`marketplace.json` 和 `plugin.json`，本仓库既是插件目录也是插件本身（`source: "./"`），`skills` 列出全部 12 个 `./soloco-*`（`test_plugin.py` 核对它和磁盘目录、岗位名单一一对应，加岗位要三处一起改）；名字都是 `soloco`，作者只写组织名；从 0.2.0 起写 `version`（B36），用户只认这个字符串更新。装上后技能名带前缀 `soloco:soloco-<岗位>`；插件装的员工在缓存里，升级整份替换，不能放 `本地踩坑清单.md`；和链接方式同时装会出现两份。`claude plugin validate .` 应通过（允许“没写 version”“CLAUDE.md 不作为上下文”两类警告） |
 | `安装说明.md` | 写给 AI 照着执行的安装步骤（README“最快上手”那句话指向它）；命令和参数以 `scripts/link-skills.sh`、`scripts/link-skills.ps1`、`board/build.py`、`board/serve.py`、`board/自启动/` 下的安装和卸载脚本（`.sh`、`.ps1`）为准，这些脚本的参数改了要同步改它；“Windows 分支”是 Windows 的完整步骤；开头“先选装法”分 Claude Code 插件和链接两条路（B30）；最后的“手动安装”“进度看板”“只用看板，不装员工”三节写给自己动手的人（B25 从 README 下沉过来，README 对应小节只留一句和链接） |
 | `board/` | 进度看板：`build.py`、`serve.py`、`自启动/`、`测试/`、`示例/` |
 | `assets/` | README 首屏用的字标（`soloco-wordmark-light.svg` 浅色主题、`soloco-wordmark-dark.svg` 深色主题）和看板截图 `board-screenshot.png`（示例数据）；来源是 B24 官网设计。看板界面改了要重截：把 `board/build.py` 和 `board/示例/` 复制到临时目录，写一个只列示例目录的 `config.json`，运行 `python3 -B build.py --config config.json --now "2026-12-08 10:00"`，再用无头 Chrome 打开临时目录里生成的 `看板.html`，加 `--force-device-scale-factor=2 --window-size=1200,790 --screenshot=…` 截图（2400×1580，截到“已完成”区为止，不截“格式有误”区） |
@@ -47,6 +47,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/link-skills.ps1 -Onl
 ```
 
 - 规矩：`.ps1` 文件一律 UTF-8 带 BOM，只用 Windows PowerShell 5.1 有的语法（`test_windows.py` 有静态检查）。原因：5.1 读不带 BOM 的文件按本地代码页解析，中文会乱；Windows 自带的是 5.1，不是 7。
+
+## 发版和反馈（B36）
+
+- **发版必须改版本号。** `.claude-plugin/plugin.json` 的 `version` 和根目录 `更新记录.md` 最上面一节同时改（`test_plugin.py` 会查两者一致）。原因：插件写了 `version` 后只认它，不改版本号，推了提交用户也收不到更新。`更新记录.md` 写给不懂技术的人看，每版两三条“你会感觉到的变化”，来自反馈的标上 issue 号。
+- 第三方插件目录默认不自动更新；项目负责人上岗检查时只读 GitHub 上公开的 `plugin.json` 和 `更新记录.md` 比对版本，有新版本先问用户（`soloco-lead/参考/上岗检查报告.md`）。
+- 用户反馈走 `soloco-lead/参考/反馈模板.md`：先去敏感信息给用户看，用户同意后给预填链接（`.github/ISSUE_TEMPLATE/踩坑反馈.md`，整条链接 ≤ 3500 字符，超了只预填标题），用户自己点提交；没有 GitHub 账号就把文字交给推荐他的人。AI 不替用户提交。
+- issue 模板头里写的标签（`踩坑反馈`、`卡住了`、`规矩讨论` 等）要在 GitHub 仓库里先建好，否则打不上。
 
 ## 进度看板
 
@@ -149,7 +156,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/卸载.ps1  
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 167 个测试（`test_build.py` 66 个、`test_serve.py` 50 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 4 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 12 个——解析进展记录时间 6 个、页内跳转 4 个、主题切换 2 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 170 个测试（`test_build.py` 66 个、`test_serve.py` 50 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 7 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应，`plugin.json` 有 `version` 且等于 `更新记录.md` 最上面的版本号；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 12 个——解析进展记录时间 6 个、页内跳转 4 个、主题切换 2 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded,mixed}/`（`mixed` 同时有开发和运营卡，B34），不要手改，改了生成脚本就重新生成。
 
 ## 不进仓库的文件（出处：`.gitignore` 注释）
