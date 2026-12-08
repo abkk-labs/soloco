@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SoloCo：一个对话协调，别的对话干活</title>
+<meta name="description" content="SoloCo 是 7 份写给 AI 的岗位手册和一个本地进度看板。一个对话当项目负责人，把需求、设计、开发、测试、上线派给别的对话做，靠文件交接。开源，MIT 许可。">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%233a3a3c%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231d1d1f%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20rx%3D%2225%22%20fill%3D%22url(%23g)%22%2F%3E%3Crect%20x%3D%2212%22%20y%3D%2232%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%223.5%22%20fill%3D%22%23ff9500%22%2F%3E%3Cg%20fill%3D%22%23ffffff%22%20fill-opacity%3D%22.7%22%3E%3Crect%20x%3D%2232%22%20y%3D%2232%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%223.5%22%2F%3E%3Crect%20x%3D%2252%22%20y%3D%2232%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%223.5%22%2F%3E%3Crect%20x%3D%2272%22%20y%3D%2232%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%223.5%22%2F%3E%3Crect%20x%3D%2212%22%20y%3D%2252%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%223.5%22%2F%3E%3Crect%20x%3D%2232%22%20y%3D%2252%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%223.5%22%2F%3E%3Crect%20x%3D%2252%22%20y%3D%2252%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%223.5%22%2F%3E%3Crect%20x%3D%2272%22%20y%3D%2252%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%223.5%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
+<style>
+/* ========== 设计令牌（与 设计交付包.md 一致；色值全部取自看板） ========== */
+:root{
+  --ink:#1d1d1f; --ink-2:#3a3a3c; --muted:#6e6e73; --faint:#8e8e93;
+  --line:#e5e5ea; --line-2:#d1d1d6; --soft:#f2f2f5; --soft-2:#ebebef; --bg:#ffffff;
+  --accent:#ff9500; --accent-ink:#c45a00; --accent-bg:#fff5e6;
+  --red:#ff3b30; --red-ink:#d70015; --green:#28cd41; --blue:#007aff;
+  --font:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --r-s:6px; --r-m:10px; --r-l:14px; --r-pill:999px;
+  --wrap:1120px; --gutter:24px;
+  --sec-y:112px;
+  --shadow:0 0 0 .5px rgba(0,0,0,.10),0 1px 2px rgba(0,0,0,.06);
+  --shadow-lg:0 0 0 .5px rgba(0,0,0,.08),0 12px 32px -12px rgba(0,0,0,.18);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.7 var(--font);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:inherit}
+code,.mono{font-family:var(--mono);font-size:.88em}
+p{margin:0}
+h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.01em}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* 细线格子：内容列两侧贯穿的竖线 */
+.wrap{max-width:var(--wrap);margin:0 auto;padding:0 var(--gutter)}
+.rail{max-width:var(--wrap);margin:0 auto;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+section{border-top:1px solid var(--line);scroll-margin-top:56px}
+.sec{padding:var(--sec-y) 0}
+
+/* 顶栏 */
+.nav{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.86);backdrop-filter:saturate(1.8) blur(12px);-webkit-backdrop-filter:saturate(1.8) blur(12px);border-bottom:1px solid var(--line)}
+.nav .wrap{display:flex;align-items:center;height:56px;gap:24px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:600;font-size:17px}
+.logo{width:28px;height:28px;flex:none;border-radius:7px;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.nav-links{display:flex;gap:4px;margin-left:16px}
+.nav-links a{font-size:14px;color:var(--muted);text-decoration:none;padding:6px 10px;border-radius:var(--r-s)}
+.nav-links a:hover{color:var(--ink);background:var(--soft)}
+.nav .sp{flex:1}
+
+/* 按钮 */
+.btn{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 18px;border-radius:var(--r-pill);font:500 15px/1 var(--font);text-decoration:none;border:0;cursor:pointer;white-space:nowrap}
+.btn-dark{background:var(--ink);color:#fff}
+.btn-dark:hover{background:var(--ink-2)}
+.btn-ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line-2)}
+.btn-ghost:hover{background:var(--soft)}
+.btn-s{height:32px;padding:0 12px;font-size:14px}
+.link{color:var(--ink);text-decoration:none;font-weight:500;font-size:15px;border-bottom:1px solid var(--line-2);padding-bottom:1px}
+.link:hover{border-color:var(--ink)}
+
+/* 区块标题 */
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:500;color:var(--muted);margin-bottom:16px}
+.eyebrow::before{content:"";width:8px;height:8px;border-radius:2px;background:var(--accent)}
+.h2{font-size:40px;line-height:1.25}
+.lead{font-size:19px;line-height:1.7;color:var(--muted);max-width:640px;margin-top:20px}
+.head{margin-bottom:56px}
+
+/* 首屏 */
+.hero{border-top:0;padding:96px 0 0}
+.hero h1{font-size:60px;line-height:1.15;font-weight:600;letter-spacing:-.02em}
+.hero h1 .dim{color:var(--faint)}
+.hero .lead{max-width:680px;margin-top:24px}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1fr) 460px;gap:56px;align-items:end}
+.sub-links{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:20px;align-items:center}
+.os{font-size:13px;color:var(--faint);margin-top:16px}
+
+/* 安装卡 */
+.install{background:var(--ink);color:#fff;border-radius:var(--r-l);padding:20px;box-shadow:var(--shadow-lg)}
+.install-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.install-title{font-size:14px;color:rgba(255,255,255,.72);font-weight:500}
+.install pre{margin:0;font:400 14px/1.75 var(--mono);white-space:pre-wrap;word-break:break-all;color:#fff;background:rgba(255,255,255,.06);border-radius:var(--r-m);padding:14px 16px;outline:none}
+.install pre::selection,.install pre *::selection{background:var(--accent);color:var(--ink)}
+.install-note{font-size:13px;line-height:1.6;color:rgba(255,255,255,.6);margin-top:12px}
+.copy{appearance:none;border:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 14px;border-radius:var(--r-pill);background:#fff;color:var(--ink);font:500 14px/1 var(--font);min-width:84px;flex:none;white-space:nowrap;justify-content:center;transition:background .15s}
+.copy:hover{background:var(--soft-2)}
+.copy:active{transform:translateY(1px)}
+.copy svg{width:14px;height:14px}
+.copy[data-state="done"]{background:var(--green);color:var(--ink)}
+.copy[data-state="manual"]{background:var(--accent);color:var(--ink)}
+.copy-msg{font-size:13px;color:var(--accent);margin-top:8px;min-height:0}
+.copy-msg:empty{display:none}
+
+/* 首屏示意图 */
+.diagram{margin-top:72px;border-top:1px solid var(--line);background:var(--soft);padding:48px 32px 32px}
+.panes{display:grid;grid-template-columns:1.25fr auto 1fr auto 1fr;align-items:center;gap:0}
+.pane{background:#fff;border-radius:var(--r-m);box-shadow:var(--shadow-lg);overflow:hidden;min-width:0}
+.pane-bar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--soft);font-size:13px;font-weight:600;color:var(--ink-2)}
+.pane-bar .dots{display:flex;gap:5px;margin-right:4px}
+.pane-bar .dots i{width:9px;height:9px;border-radius:50%;background:var(--line)}
+.role{width:20px;height:20px;border-radius:5px;flex:none;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;background:var(--line);color:var(--ink-2)}
+.role.lead-r{background:var(--accent);color:var(--ink)}
+.pane-body{padding:14px;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.6}
+.msg{padding:8px 12px;border-radius:12px;max-width:92%}
+.msg.you{align-self:flex-end;background:var(--ink);color:#fff;border-bottom-right-radius:4px}
+.msg.ai{align-self:flex-start;background:var(--soft);color:var(--ink);border-bottom-left-radius:4px}
+.msg.ask{background:var(--accent-bg);color:#5c3200}
+.msg.code{font-family:var(--mono);font-size:12.5px}
+.who{font-size:12px;color:var(--faint);margin-bottom:-6px}
+.arrow{display:flex;flex-direction:column;align-items:center;gap:6px;padding:0 10px;font-size:12px;color:var(--muted);white-space:nowrap}
+.arrow svg{width:44px;height:12px;color:var(--line-2)}
+.pass{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
+.pass i{width:8px;height:8px;border-radius:50%;background:var(--green);flex:none}
+.cap{font-size:13px;color:var(--faint);text-align:center;margin-top:24px}
+
+/* 为什么要分开 */
+.why-grid{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.why{padding:28px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.why .n{font:500 13px/1 var(--mono);color:var(--faint)}
+.why h3{font-size:19px;margin:14px 0 8px;line-height:1.4}
+.why p{font-size:15px;color:var(--muted);line-height:1.7}
+.flow{grid-column:span 1;background:var(--soft);display:flex;flex-direction:column;justify-content:center;gap:4px;font-size:13px}
+.flow-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;background:#fff;border-radius:var(--r-pill);padding:3px 10px;box-shadow:var(--shadow);font-size:13px;font-weight:500;white-space:nowrap}
+.chip.hot{box-shadow:inset 0 0 0 1.5px var(--accent)}
+.flow .to{color:var(--faint);font-size:12px;padding-left:14px}
+
+/* 员工 */
+.staff{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.card{background:#fff;border-radius:var(--r-l);box-shadow:var(--shadow);padding:22px;display:flex;flex-direction:column;gap:10px;transition:box-shadow .15s,transform .15s}
+.card:hover{box-shadow:var(--shadow-lg);transform:translateY(-2px)}
+.card .top{display:flex;align-items:center;gap:10px}
+.card .role{width:32px;height:32px;border-radius:8px;font-size:15px}
+.card h3{font-size:18px}
+.card code{color:var(--muted);font-size:13px}
+.card p{font-size:15px;color:var(--ink-2);line-height:1.65}
+.card.note{background:var(--soft);box-shadow:none;justify-content:center}
+.card.note:hover{transform:none}
+.card.note p{color:var(--muted)}
+
+/* 典型的一天 */
+.split{display:grid;grid-template-columns:360px minmax(0,1fr);gap:64px;align-items:start}
+.split .head{position:sticky;top:96px;margin:0}
+.steps{list-style:none;margin:0;padding:0;counter-reset:s}
+.steps li{counter-increment:s;display:grid;grid-template-columns:40px 1fr;gap:16px;padding:20px 0;border-top:1px solid var(--line);font-size:17px}
+.steps li:first-child{border-top:0;padding-top:0}
+.steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;background:var(--soft);font:600 13px/28px var(--mono);text-align:center;color:var(--ink-2)}
+.steps li.you::before{background:var(--accent);color:var(--ink)}
+.steps b{font-weight:600}
+.tag{display:inline-block;font-size:12px;line-height:20px;padding:0 8px;border-radius:var(--r-pill);background:var(--accent-bg);color:var(--accent-ink);font-weight:600;margin-left:6px;vertical-align:1px}
+.foot-note{font-size:15px;color:var(--muted);margin-top:24px;padding:16px 20px;background:var(--soft);border-radius:var(--r-m)}
+
+/* 看板 */
+.shot{margin:0;border-radius:var(--r-l);overflow:hidden;box-shadow:var(--shadow-lg);background:var(--soft);position:relative}
+.shot img{display:block;width:100%;height:auto}
+.shot .fallback{display:none;aspect-ratio:1280/860;align-items:center;justify-content:center;color:var(--muted);font-size:15px}
+.shot.broken img{display:none}
+.shot.broken .fallback{display:flex}
+.swipe{display:none}
+.shot-cap{display:flex;justify-content:space-between;gap:16px;font-size:13px;color:var(--faint);margin-top:12px}
+.marks{display:grid;grid-template-columns:repeat(3,1fr);gap:32px;margin-top:48px}
+.mark h3{display:flex;align-items:center;gap:8px;font-size:18px;margin-bottom:6px}
+.mark h3 i{width:10px;height:10px;border-radius:50%}
+.mark p{font-size:15px;color:var(--muted)}
+.cmds{margin-top:40px;display:grid;gap:8px}
+.cmd{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+.cmd code{color:var(--ink);background:var(--soft);padding:4px 10px;border-radius:var(--r-s);font-size:13.5px}
+
+/* 取舍 */
+.trade{display:grid;grid-template-columns:repeat(2,1fr);border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.trade div{padding:32px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.trade h3{font-size:19px;margin-bottom:10px}
+.trade p{font-size:16px;color:var(--muted)}
+
+/* 按需取用 */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.box{border-radius:var(--r-l);background:var(--soft);padding:32px}
+.box h3{font-size:22px;margin-bottom:8px}
+.box > p{color:var(--muted);font-size:15px;margin-bottom:20px}
+.box ol,.box ul{margin:0 0 24px;padding:0;list-style:none;display:grid;gap:10px}
+.box li{display:grid;grid-template-columns:24px 1fr;gap:10px;font-size:15px;line-height:1.6}
+.box ol{counter-reset:b}
+.box ol li{counter-increment:b}
+.box ol li::before{content:counter(b);font:600 12px/22px var(--mono);width:22px;height:22px;border-radius:50%;background:#fff;text-align:center;box-shadow:var(--shadow)}
+.box ul li::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink-2);margin:9px 0 0 8px}
+
+/* 问答 */
+.faq{max-width:760px}
+.faq details{border-top:1px solid var(--line)}
+.faq details:last-child{border-bottom:1px solid var(--line)}
+.faq summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 0;font-size:17px;font-weight:600}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"";width:10px;height:10px;flex:none;border-right:1.5px solid var(--faint);border-bottom:1.5px solid var(--faint);transform:rotate(45deg) translate(-3px,-3px);transition:transform .2s}
+.faq details[open] summary::after{transform:rotate(-135deg) translate(-3px,-3px)}
+.faq summary:hover{color:var(--ink-2)}
+.faq details p{padding:0 32px 22px 0;color:var(--muted);font-size:16px}
+
+/* 收尾 */
+.end{text-align:left}
+.end-grid{display:grid;grid-template-columns:minmax(0,1fr) 460px;gap:56px;align-items:center}
+.end p.body{color:var(--muted);font-size:17px;margin-top:20px;max-width:520px}
+.end .btns{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}
+
+/* 页脚 */
+footer{border-top:1px solid var(--line);padding:48px 0 40px;font-size:14px;color:var(--muted)}
+.foot{display:flex;justify-content:space-between;gap:32px;flex-wrap:wrap}
+.foot .brand{margin-bottom:8px;color:var(--ink)}
+.foot nav{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}
+.foot nav a{text-decoration:none}
+.foot nav a:hover{color:var(--ink)}
+.legal{margin-top:32px;font-size:13px;color:var(--faint)}
+
+/* ========== 响应式 ========== */
+@media (max-width:1023px){
+  :root{--sec-y:88px}
+  .rail{border-left:0;border-right:0}
+  .hero-grid,.end-grid{grid-template-columns:1fr;gap:40px}
+  .nav-links{display:none}
+  .why-grid{grid-template-columns:repeat(2,1fr)}
+  .staff{grid-template-columns:repeat(2,1fr)}
+  .split{grid-template-columns:1fr;gap:40px}
+  .split .head{position:static}
+  .panes{grid-template-columns:1fr;gap:0}
+  .arrow{flex-direction:row;padding:10px 0;justify-content:center}
+  .arrow svg{transform:rotate(90deg);width:28px}
+}
+@media (max-width:639px){
+  :root{--gutter:16px;--sec-y:64px}
+  body{font-size:16px}
+  .hero{padding-top:48px}
+  .hero h1{font-size:38px}
+  .h2{font-size:28px}
+  .lead{font-size:17px}
+  .head{margin-bottom:36px}
+  .install{padding:16px;border-radius:var(--r-m)}
+  .install pre{font-size:13px;padding:12px}
+  .diagram{margin-top:48px;padding:32px 16px 24px}
+  .why-grid,.trade,.two,.marks{grid-template-columns:1fr}
+  .why,.trade div{padding:24px 20px}
+  .staff{grid-template-columns:1fr}
+  .marks{gap:24px;margin-top:36px}
+  .box{padding:24px 20px}
+  .steps li{grid-template-columns:32px 1fr;gap:12px;font-size:16px}
+  .shot{border-radius:var(--r-m);overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .shot img{width:760px;max-width:none}
+  .swipe{display:inline}
+  .shot-cap{flex-direction:column;gap:4px}
+  .faq summary{font-size:16px}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 100 100"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a3c"/><stop offset="1" stop-color="#1d1d1f"/></linearGradient></defs><rect width="100" height="100" rx="25" fill="url(#lg)"/><rect x="12" y="32" width="16" height="16" rx="3.5" fill="#ff9500"/><g fill="#fff" fill-opacity=".7"><rect x="32" y="32" width="16" height="16" rx="3.5"/><rect x="52" y="32" width="16" height="16" rx="3.5"/><rect x="72" y="32" width="16" height="16" rx="3.5"/><rect x="12" y="52" width="16" height="16" rx="3.5"/><rect x="32" y="52" width="16" height="16" rx="3.5"/><rect x="52" y="52" width="16" height="16" rx="3.5"/><rect x="72" y="52" width="16" height="16" rx="3.5"/></g></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.67.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.66 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></symbol>
+  <symbol id="cp" viewBox="0 0 16 16"><rect x="5" y="5" width="9" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="ok" viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="ar" viewBox="0 0 44 12"><path d="M0 6h40m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="SoloCo 首页"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg>SoloCo</a>
+    <nav class="nav-links" aria-label="页内导航">
+      <a href="#why">怎么用</a><a href="#staff">员工</a><a href="#board">看板</a><a href="#trade">取舍</a><a href="#faq">问答</a>
+    </nav>
+    <span class="sp"></span>
+    <a class="btn btn-ghost btn-s" href="https://github.com/abkk-labs/soloco"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>GitHub</a>
+  </div>
+</header>
+
+<main id="top">
+<div class="rail">
+
+<!-- 首屏 -->
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="eyebrow">开源 · MIT 许可 · 早期版本</div>
+      <h1>一个对话协调，<br><span class="dim">别的对话干活。</span></h1>
+      <p class="lead">SoloCo 是 7 份写给 AI 的岗位手册，加一个本地进度看板。你开一个对话当项目负责人，它把需求、设计、开发、测试、上线派给别的对话去做。员工之间靠文件交接，换模型、换工具、隔天再来，都能接着干。</p>
+      <div class="sub-links">
+        <a class="link" href="https://github.com/abkk-labs/soloco">在 GitHub 上看 →</a>
+        <a class="link" href="https://github.com/abkk-labs/soloco#手动安装">想自己动手？看手动安装 →</a>
+      </div>
+    </div>
+    <div>
+      <div class="install" data-install>
+        <div class="install-top">
+          <span class="install-title">把这句话复制给 AI，它会带你装好</span>
+          <button class="copy" type="button" data-copy><svg aria-hidden="true"><use href="#cp"/></svg><span>复制</span></button>
+        </div>
+        <pre tabindex="0" data-text>帮我安装 SoloCo：先把 https://github.com/abkk-labs/soloco 克隆到本机（默认放在 ~/soloco；没有 git 就先告诉我怎么装），再按仓库里的 安装说明.md 一步步做，每一步做之前先告诉我要做什么。</pre>
+        <p class="copy-msg" role="status" aria-live="polite" data-msg></p>
+        <p class="install-note">需要一个能在你电脑上执行命令的 AI 工具，例如 Claude Code 桌面版、Codex 这类。网页上的聊天窗口执行不了命令，装不了。</p>
+      </div>
+      <p class="os">macOS 验证过；Linux 理论上可用，没有验证；Windows 没有验证。</p>
+    </div>
+  </div>
+
+  <div class="diagram" role="img" aria-label="示意图：项目负责人对话把任务包派给工程师对话，工程师交付后由独立的测试子代理复核">
+    <div class="panes">
+      <div class="pane">
+        <div class="pane-bar"><span class="dots"><i></i><i></i><i></i></span><span class="role lead-r">项</span>项目负责人对话</div>
+        <div class="pane-body">
+          <div class="msg you">给官网加一个联系表单。</div>
+          <div class="who">项目负责人</div>
+          <div class="msg ai">定为“中”档：加一个页面上的功能，界面有变化。任务包写好了，先派给产品经理。</div>
+          <div class="msg ai ask">设计稿要你定一下：选 A 还是 B？</div>
+        </div>
+      </div>
+      <div class="arrow"><svg aria-hidden="true"><use href="#ar"/></svg>任务包</div>
+      <div class="pane">
+        <div class="pane-bar"><span class="dots"><i></i><i></i><i></i></span><span class="role">工</span>执行者对话 · 工程师</div>
+        <div class="pane-body">
+          <div class="msg you code">先加载技能 soloco-engineer，按任务包执行。</div>
+          <div class="msg ai">已按设计稿实现，开发说明已交付。</div>
+        </div>
+      </div>
+      <div class="arrow"><svg aria-hidden="true"><use href="#ar"/></svg>交付</div>
+      <div class="pane">
+        <div class="pane-bar"><span class="dots"><i></i><i></i><i></i></span><span class="role">测</span>测试 · 独立子代理</div>
+        <div class="pane-body">
+          <div class="msg ai">按验收标准逐条测试：6 条通过，0 条不通过。</div>
+          <div class="pass"><i></i>测试报告交回项目负责人</div>
+        </div>
+      </div>
+    </div>
+    <p class="cap">示意图。真实的对话内容由你用的 AI 工具决定。</p>
+  </div>
+</section>
+
+<!-- 为什么要分开 -->
+<section id="why" class="sec">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">为什么要分开</div>
+      <h2 class="h2">一个窗口包办所有事，越做越乱。</h2>
+      <p class="lead">上下文越长越容易被压缩，压缩会丢细节，后面的活就建立在丢了细节的记忆上。SoloCo 帮你养成一个习惯：一个对话当协调者，派活给别的对话当执行者。</p>
+    </div>
+    <div class="why-grid">
+      <div class="why"><span class="n">01</span><h3>一个对话只干一件事。</h3><p>上下文短，细节就不会在压缩里丢掉。</p></div>
+      <div class="why"><span class="n">02</span><h3>做的人和验收的人分开。</h3><p>自己做的自己验收，会带着“我做的是对的”去看，查不出问题。</p></div>
+      <div class="why"><span class="n">03</span><h3>测试在独立的子代理里做。</h3><p>测试看真实改动和运行结果，不看执行者的报告。</p></div>
+      <div class="why"><span class="n">04</span><h3>靠文件交接，不靠对话记忆。</h3><p>任务包、开发说明、状态卡都在仓库里，换模型、重开对话都能接着干。</p></div>
+      <div class="why"><span class="n">05</span><h3>项目负责人只看结论和交付物。</h3><p>不看过程，它的上下文才能一直精简，管得住多个任务。</p></div>
+      <div class="why flow" aria-label="流程：你和项目负责人对话，项目负责人发任务包给各岗位执行，交付后由独立测试复核，项目负责人验收并更新状态卡，看板读取状态卡">
+        <div class="flow-row"><span class="chip">你</span>⇄<span class="chip hot">项目负责人</span></div>
+        <div class="to">↓ 任务包</div>
+        <div class="flow-row"><span class="chip">各岗位执行（新对话 / 子代理）</span></div>
+        <div class="to">↓ 交付</div>
+        <div class="flow-row"><span class="chip">测试复核（独立子代理）</span></div>
+        <div class="to">↓</div>
+        <div class="flow-row"><span class="chip hot">验收：通过 / 返工 / 卡住</span></div>
+        <div class="to">↓ 状态卡</div>
+        <div class="flow-row"><span class="chip">看板</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 员工 -->
+<section id="staff" class="sec">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">员工</div>
+      <h2 class="h2">7 位员工，每位是一份手册。</h2>
+      <p class="lead">手册是 Agent Skills 格式的 <code>SKILL.md</code>，模型只是来上岗的人。平时只加载开头的简介，干活时才读正文。</p>
+    </div>
+    <div class="staff">
+      <article class="card"><div class="top"><span class="role lead-r">项</span><h3>项目负责人</h3></div><code>soloco-lead</code><p>定档位、派活、验收、找你、更新状态卡</p></article>
+      <article class="card"><div class="top"><span class="role">产</span><h3>产品经理</h3></div><code>soloco-pm</code><p>需求文档、线框图、设计任务书</p></article>
+      <article class="card"><div class="top"><span class="role">设</span><h3>设计师</h3></div><code>soloco-designer</code><p>高保真原型、设计交付包、视觉验收</p></article>
+      <article class="card"><div class="top"><span class="role">架</span><h3>架构师</h3></div><code>soloco-architect</code><p>技术方案、接口约定、任务拆分、安全设计</p></article>
+      <article class="card"><div class="top"><span class="role">工</span><h3>工程师</h3></div><code>soloco-engineer</code><p>前后端开发、联调、自测</p></article>
+      <article class="card"><div class="top"><span class="role">测</span><h3>测试</h3></div><code>soloco-qa</code><p>按验收标准测试、测试报告（独立上下文）</p></article>
+      <article class="card"><div class="top"><span class="role">运</span><h3>运维</h3></div><code>soloco-ops</code><p>部署上线、上线检查、交付说明</p></article>
+      <div class="card note"><p>只想先试试？只装项目负责人和测试，用顺了再装其他岗位。</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 典型的一天 -->
+<section id="day" class="sec">
+  <div class="wrap split">
+    <div class="head">
+      <div class="eyebrow">怎么用</div>
+      <h2 class="h2">典型的一天</h2>
+      <p class="lead">需求是“给官网加一个联系表单”。你只在项目负责人对话里说话。</p>
+    </div>
+    <div>
+      <ol class="steps">
+        <li class="you"><span><b>你说需求。</b>项目负责人判断是“中”档：加一个页面上的功能，界面有变化。</span></li>
+        <li><span>项目负责人写任务包，派给<b>产品经理</b>（新对话）：写需求文档和设计任务书，每条功能带验收标准。</span></li>
+        <li class="you"><span><b>设计师</b>出稿。需要你定稿时，项目负责人只问你这一件事。<span class="tag">问你</span></span></li>
+        <li><span>设计确认后，派<b>工程师</b>（新对话）按设计稿实现，交付开发说明。</span></li>
+        <li><span>项目负责人开一个独立的子代理当<b>测试</b>，按验收标准逐条测，出测试报告。</span></li>
+        <li class="you"><span>项目负责人看真实改动和测试报告，判“通过”。派<b>运维</b>部署前，先问你同不同意。<span class="tag">问你</span></span></li>
+        <li><span>每一步都会更新状态卡，你打开<b>看板</b>就知道表单做到哪了。</span></li>
+      </ol>
+      <p class="foot-note">如果你的 AI 工具能自己开子对话或子代理，派活这步不用你动手；不能的话，你开个新对话，贴一句任务包路径就行。</p>
+    </div>
+  </div>
+</section>
+
+<!-- 看板 -->
+<section id="board" class="sec">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">进度看板</div>
+      <h2 class="h2">打开看板，就知道每件事到哪了。</h2>
+      <p class="lead">看板读你项目里的全部状态卡，按环节和状态排成一页。只读，不改状态卡，不存数据，只用 Python 标准库，在你自己电脑上跑。</p>
+    </div>
+    <figure class="shot" data-shot>
+      <img src="图/看板-示例.png" width="1280" height="860" alt="SoloCo 进度看板截图：顶部是等你决定、卡住、未完成、已完成四个数字，下面依次是等你决定区、卡住区、按环节排列的七位员工、已完成和格式有误" loading="lazy">
+      <div class="fallback">看板截图没加载出来，<a href="图/看板-示例.png">点这里直接打开图片</a></div>
+    </figure>
+    <div class="shot-cap"><span>用仓库自带的示例数据生成<span class="swipe">，左右滑动看全图</span></span><a class="link" href="图/看板-示例.png" style="font-size:13px">看原图 →</a></div>
+    <div class="marks">
+      <div class="mark"><h3><i style="background:var(--accent)"></i>等你决定</h3><p>停在你这里的事单独排在最上面，写明要你决定什么。</p></div>
+      <div class="mark"><h3><i style="background:var(--red)"></i>卡住</h3><p>返工两次以上，或者超过 3 天没更新，自动标出来。</p></div>
+      <div class="mark"><h3><i style="background:var(--red)"></i>格式有误</h3><p>状态卡写错了会单独列出，写明错在哪，不靠猜。</p></div>
+    </div>
+    <div class="cmds">
+      <div class="cmd"><code>python3 board/build.py --open</code><span>生成一个静态页面</span></div>
+      <div class="cmd"><code>python3 board/serve.py --open</code><span>本地小服务，页面开着时自动刷新</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 取舍 -->
+<section id="trade" class="sec">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">取舍</div>
+      <h2 class="h2">只是手册，不是平台。</h2>
+    </div>
+    <div class="trade">
+      <div><h3>为什么用技能</h3><p>主流大模型自己的智能体和协作能力已经够强，缺的是分工、交接、验收的规矩。技能就是纯文本手册：不装依赖、不跑服务，读得懂也改得动。</p></div>
+      <div><h3>不做什么</h3><p>不做常驻智能体、调度引擎、消息总线、数据库，也不做网页平台。进度靠状态卡和一个只读的看板。</p></div>
+      <div><h3>代价</h3><p>要你自己开对话、派活，不是全自动流水线。这正是要养成的习惯。</p></div>
+      <div><h3>什么时候不适合</h3><p>任务多到需要自动排队，或者要很多智能体长时间同时跑，多智能体编排平台更合适。</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 按需取用 -->
+<section id="pick" class="sec">
+  <div class="wrap">
+    <div class="head">
+      <div class="eyebrow">按需取用</div>
+      <h2 class="h2">不想整套装，也能用一部分。</h2>
+    </div>
+    <div class="two">
+      <div class="box">
+        <h3>只用看板</h3>
+        <p>看板只读状态卡，不依赖任何员工。需要 Python 3。</p>
+        <ol>
+          <li><span>在项目里建任务文件夹</span></li>
+          <li><span>每个任务放一张 <code>状态.md</code></span></li>
+          <li><span>在 <code>board/</code> 下写 <code>config.local.json</code> 指向它</span></li>
+          <li><span>运行 <code>python3 board/build.py --open</code></span></li>
+        </ol>
+        <a class="link" href="https://github.com/abkk-labs/soloco#只用看板不装员工">看状态卡怎么写 →</a>
+      </div>
+      <div class="box">
+        <h3>单独借用几条规矩</h3>
+        <p>不装任何技能也能照着做，放进你自己的工作流就行。</p>
+        <ul>
+          <li><span>验收结论只能三选一：通过 / 返工 / 卡住，并附证据。</span></li>
+          <li><span>同一任务返工两次还不通过，就停下来交给人决定。</span></li>
+          <li><span>执行者自己的报告不算验收，要看真实改动和运行结果。</span></li>
+          <li><span>既要设计又要开发的，先确认设计，再开发。</span></li>
+          <li><span>测试放在独立的上下文里做，不在写代码的对话里自测。</span></li>
+          <li><span>派活时写成能逐条核对的验收标准，不写“优化一下”。</span></li>
+        </ul>
+        <a class="link" href="https://github.com/abkk-labs/soloco#可以单独借用的规矩">每条的原因和出处 →</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 问答 -->
+<section id="faq" class="sec">
+  <div class="wrap split">
+    <div class="head">
+      <div class="eyebrow">问答</div>
+      <h2 class="h2">装之前想知道的</h2>
+    </div>
+    <div class="faq">
+      <details><summary>需要什么？</summary><p>一个能在你电脑上执行命令的 AI 工具，例如 Claude Code 桌面版、Codex 这类。网页上的聊天窗口执行不了命令，装不了。</p></details>
+      <details><summary>支持哪些系统？</summary><p>macOS 验证过；Linux 理论上可用，没有验证；Windows 没有验证。开机自动打开看板只支持 macOS。</p></details>
+      <details><summary>会改我电脑上的什么？</summary><p>把 7 位员工链接到 AI 工具的技能目录，可选配好进度看板。不改系统设置，不要管理员密码。macOS 第一次用 git 时可能弹出“安装命令行开发者工具”，这是系统自带的，点“安装”就行。</p></details>
+      <details><summary>会不会抢我已有技能的活？</summary><p>一般不会。只有你明确要按 SoloCo 工作时才会用到，比如输入 <code>/soloco-pm</code>、说“按 SoloCo 来做”，或者任务包里写了“先加载技能”。这是靠员工简介提示 AI，不是硬开关。</p></details>
+      <details><summary>可以只装几位吗？</summary><p>可以。安装时 AI 会先问你装哪些，默认全装；自己动手的话用 <code>scripts/link-skills.sh --only lead,qa</code>。</p></details>
+      <details><summary>换了模型或工具还能用吗？</summary><p>能。员工是纯文本手册，任务记录都在仓库文件里，不依赖某个模型或某次对话。</p></details>
+    </div>
+  </div>
+</section>
+
+<!-- 收尾 -->
+<section class="sec end">
+  <div class="wrap end-grid">
+    <div>
+      <h2 class="h2">适合你吗？</h2>
+      <p class="body">这套员工和规矩来自一个人的项目经历，不一定适合你的团队和工作方式。最推荐的用法是 fork 一份，照你自己踩过的坑改成你的员工。用的时候卡住了、某条规矩不适合你、看板有 bug，都欢迎提 issue 和 PR。</p>
+      <div class="btns">
+        <a class="btn btn-dark" href="https://github.com/abkk-labs/soloco"><svg width="16" height="16" aria-hidden="true"><use href="#gh"/></svg>在 GitHub 上看</a>
+        <a class="btn btn-ghost" href="https://github.com/abkk-labs/soloco/blob/main/CONTRIBUTING.md">怎么参与 →</a>
+      </div>
+    </div>
+    <div class="install" data-install>
+      <div class="install-top">
+        <span class="install-title">把这句话复制给 AI，它会带你装好</span>
+        <button class="copy" type="button" data-copy><svg aria-hidden="true"><use href="#cp"/></svg><span>复制</span></button>
+      </div>
+      <pre tabindex="0" data-text>帮我安装 SoloCo：先把 https://github.com/abkk-labs/soloco 克隆到本机（默认放在 ~/soloco；没有 git 就先告诉我怎么装），再按仓库里的 安装说明.md 一步步做，每一步做之前先告诉我要做什么。</pre>
+      <p class="copy-msg" role="status" aria-live="polite" data-msg></p>
+    </div>
+  </div>
+</section>
+
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <div>
+        <a class="brand" href="#top"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg>SoloCo</a>
+        <p>一个人借助 AI 完成项目全过程的工作流。</p>
+      </div>
+      <nav aria-label="页脚链接">
+        <a href="https://github.com/abkk-labs/soloco">GitHub</a>
+        <a href="https://github.com/abkk-labs/soloco/blob/main/安装说明.md">安装说明</a>
+        <a href="https://github.com/abkk-labs/soloco/blob/main/CONTRIBUTING.md">参与改进</a>
+        <a href="https://github.com/abkk-labs/soloco/blob/main/LICENSE">MIT 许可</a>
+      </nav>
+    </div>
+    <p class="legal">MIT 许可开源。本站是纯静态页面，不用 Cookie，不做访问统计。</p>
+  </div>
+</footer>
+
+<script>
+/* 复制按钮：默认 → 已复制（2 秒后复原）；剪贴板不可用时 → 选中文字并提示手动复制 */
+(function(){
+  var isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
+  document.querySelectorAll('[data-install]').forEach(function(box){
+    var btn=box.querySelector('[data-copy]'), label=btn.querySelector('span'), use=btn.querySelector('use');
+    var pre=box.querySelector('[data-text]'), msg=box.querySelector('[data-msg]'), timer;
+    function set(state,text,icon,note){
+      btn.dataset.state=state; label.textContent=text; use.setAttribute('href',icon); msg.textContent=note||'';
+    }
+    function reset(){ set('idle','复制','#cp',''); }
+    function selectText(){ var r=document.createRange(); r.selectNodeContents(pre); var s=getSelection(); s.removeAllRanges(); s.addRange(r); }
+    function fallback(){
+      selectText(); var ok=false;
+      try{ ok=document.execCommand('copy'); }catch(e){}
+      if(ok) done(); else { set('manual','已选中','#cp','已帮你选中这段话，按 '+(isMac?'⌘C':'Ctrl+C')+' 复制。'); clearTimeout(timer); timer=setTimeout(reset,6000); }
+    }
+    function done(){ set('done','已复制','#ok','已复制，粘贴给你的 AI 就行。'); clearTimeout(timer); timer=setTimeout(reset,2000); }
+    btn.addEventListener('click',function(){
+      var text=pre.textContent.trim();
+      if(navigator.clipboard&&window.isSecureContext){ navigator.clipboard.writeText(text).then(done,fallback); }
+      else fallback();
+    });
+    reset();
+  });
+  /* 截图加载失败 → 显示文字占位 */
+  document.querySelectorAll('[data-shot] img').forEach(function(img){
+    function bad(){ img.closest('[data-shot]').classList.add('broken'); }
+    img.addEventListener('error',bad); if(img.complete&&img.naturalWidth===0) bad();
+  });
+})();
+</script>
+</body>
+</html>
