@@ -1,0 +1,15 @@
+{
+  "name": "soloco",
+  "description": "SoloCo：七位 AI 员工（负责人、产品、设计、架构、工程、测试、运维）按任务包分工协作，把项目从需求做到上线。",
+  "owner": {
+    "name": "abkk-labs",
+    "url": "https://github.com/abkk-labs"
+  },
+  "plugins": [
+    {
+      "name": "soloco",
+      "source": "./",
+      "description": "SoloCo：七位 AI 员工（负责人、产品、设计、架构、工程、测试、运维）按任务包分工协作，把项目从需求做到上线。"
+    }
+  ]
+}
