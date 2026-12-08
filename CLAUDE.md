@@ -84,6 +84,10 @@ python3 board/serve.py --config <路径>  # 同 build.py
 - 安全：Host 头不是 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求一律 403（防 DNS 重绑定）。原因：服务能读本机项目目录，不能让别的网页借浏览器读到。
 - Windows 上 `/detail` 先做纯字符串检查（`windows_raw_ok`）再碰文件系统：只放行盘符绝对路径，以及字面上在配置的 UNC 项目目录里的 UNC 路径；`\\?\`、`\\.\`、`\??\`、无盘符的 `\foo`、其他 UNC 一律 404。原因：对 UNC 路径做 `realpath` 会去连那台主机，可能把 Windows 登录凭据的哈希发出去。
 
+### 深浅主题（出处：`board/build.py` 的 `THEME_LIGHT`、`THEME_DARK`、`THEME_CSS`，B26）
+
+默认跟随系统；页头右上角的半圆按钮手动切换，选择存在浏览器 `localStorage` 的 `soloco-board-theme`（只存 `light` / `dark`）。主题由 `<head>` 里的脚本在画页面前定好，服务模式每 30 秒自动重载不闪。页面颜色一律写 `var(--名字)`，新加颜色两套都要给值（`test_every_var_defined`、`test_no_hardcoded_colors_left` 会查）。
+
 ### 配置分工（出处：`board/build.py` 的 `CONFIG_PATH`、`CONFIG_LOCAL_PATH` 和文件头注释，`.gitignore`）
 
 - 先读 `board/config.local.json`（本机真实项目，不进仓库）；没有它才读 `board/config.json`（仓库里的公开示例，只列 `board/示例/`）。
@@ -143,7 +147,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/卸载.ps1  
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 138 个测试（`test_build.py` 43 个、`test_serve.py` 48 个、`test_install.py` 9 个、`test_windows.py` 38 个；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 10 个——解析进展记录时间 6 个、页内跳转 4 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 147 个测试（`test_build.py` 51 个、`test_serve.py` 49 个、`test_install.py` 9 个、`test_windows.py` 38 个；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 12 个——解析进展记录时间 6 个、页内跳转 4 个、主题切换 2 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded}/`，不要手改，改了生成脚本就重新生成。
 
 ### 截图对比（出处：`board/测试/截图对比/脚本/`、`board/开发说明-B04.md`）

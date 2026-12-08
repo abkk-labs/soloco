@@ -103,6 +103,15 @@ class PageTest(ServeBase):
         norm_static = re.sub(r'href="file://[^"]*"', 'href="#"', static).replace("生成于 2026-12-07 21:23 · 只读 · 重新运行脚本刷新", "STAMP")
         self.assertEqual(norm_live, norm_static)
 
+    def test_theme_set_in_head_before_reload_paints(self):
+        # B26：自动刷新是整页重新加载，主题由 head 里的脚本在画页面前定好，不闪
+        live = self.get("/")[2].decode("utf-8")
+        head = live.split("</head>", 1)[0]
+        self.assertIn(":root[data-theme=\"dark\"]{", head)
+        self.assertIn("localStorage.getItem('soloco-board-theme')", head)
+        self.assertIn(".dp{", head)  # 面板样式也在同一张样式表里，用同一套变量
+        self.assertIn("color:var(--fg)", serve.PANEL_CSS)
+
     def test_rereads_cards_and_config_each_request(self):
         self.assertNotIn("丙", self.get("/")[2].decode())
         self.write_card("2026-12-03-A03-丙", 任务="丙")
@@ -570,7 +579,7 @@ class StaticUnchangedTest(unittest.TestCase):
     def test_render_defaults_are_static_mode(self):
         out = build.render([], [], {"stale_days": 3, "projects": []}, NOW, [])
         self.assertIn("生成于 2026-12-07 21:23 · 只读 · 重新运行脚本刷新", out)
-        self.assertEqual(out.count("<script>"), 1)
+        self.assertEqual(out.count("<script>"), 2)  # head 里的主题脚本 + body 开头的选择脚本（B26）
 
     def test_favicon_inline_in_both_modes(self):
         out = build.render([], [], {"stale_days": 3, "projects": []}, NOW, [])

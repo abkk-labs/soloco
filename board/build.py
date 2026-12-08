@@ -49,6 +49,7 @@ TIERS = ["小", "中", "大"]
 REQUIRED = ["项目", "任务", "档位", "当前环节", "状态", "返工次数", "等你决定", "更新时间"]
 TIME_FORMAT = "%Y-%m-%d %H:%M"
 STORAGE_KEY = "soloco-board"
+THEME_KEY = "soloco-board-theme"  # 只存手动选的主题：light / dark；没有就跟随系统（B26）
 
 
 @dataclass
@@ -248,14 +249,14 @@ ROLE_INITIAL = {"项目负责人": "项", "产品经理": "产", "设计师": "�
 TIER_SIZE = {"小": 1, "中": 2, "大": 3}
 STATUS_ICON = {
     "待开始": ("#8e8e93", "0%", "dashed"),
-    "进行中": ("#007aff", "50%", "solid"),
-    "等你决定": ("#ff9500", "100%", "solid"),
-    "返工中": ("#ff3b30", "25%", "solid"),
-    "已完成": ("#28cd41", "100%", "solid"),
+    "进行中": ("var(--blue)", "50%", "solid"),
+    "等你决定": ("var(--orange)", "100%", "solid"),
+    "返工中": ("var(--red)", "25%", "solid"),
+    "已完成": ("var(--green)", "100%", "solid"),
 }
 COLUMN_ORDER = {"返工中": 0, "进行中": 1, "待开始": 2}
-SEP = "1px solid #f2f2f5"
-PANEL_SHADOW = "0 0 0 .5px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)"
+SEP = "1px solid var(--sep)"
+PANEL_SHADOW = "var(--sh-panel)"
 
 
 @dataclass
@@ -327,13 +328,13 @@ def make_task(card: Card, now: datetime, stale_days: int, initials: dict[str, st
 # ---------------------------------------------------------------- HTML 片段
 # 结构和内联样式数值照抄 board/设计稿/Board.dc.html；随宽度变化的部分用 class + @media。
 
-SEG_TRACK = "display:inline-flex;padding:2px;border-radius:7px;background:rgba(118,118,128,.12);gap:2px;"
+SEG_TRACK = "display:inline-flex;padding:2px;border-radius:7px;background:var(--seg-track);gap:2px;"
 SEG_BTN = "appearance:none;border:0;height:22px;border-radius:5px;font:inherit;font-size:12px;font-weight:500;"
-PROJ_SQ16 = "width:16px;height:16px;border-radius:4px;background:#e5e5ea;color:#3a3a3c;font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;"
+PROJ_SQ16 = "width:16px;height:16px;border-radius:4px;background:var(--chip);color:var(--fg2);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;"
 
 LOGO = (
-    '<span style="width:28px;height:28px;border-radius:7px;background:linear-gradient(#3a3a3c,#1d1d1f);display:flex;flex:none;box-shadow:0 1px 2px rgba(0,0,0,.2);">'
-    '<svg viewBox="0 0 100 100" width="28" height="28"><rect x="12" y="32" width="16" height="16" rx="3.5" fill="#ff9500"></rect>'
+    '<span style="width:28px;height:28px;border-radius:7px;background:linear-gradient(var(--logo1),var(--logo2));display:flex;flex:none;box-shadow:0 1px 2px rgba(0,0,0,.2);">'
+    '<svg viewBox="0 0 100 100" width="28" height="28"><rect x="12" y="32" width="16" height="16" rx="3.5" style="fill:var(--orange)"></rect>'
     '<g fill="#ffffff" fill-opacity=".7"><rect x="32" y="32" width="16" height="16" rx="3.5"></rect><rect x="52" y="32" width="16" height="16" rx="3.5"></rect>'
     '<rect x="72" y="32" width="16" height="16" rx="3.5"></rect><rect x="12" y="52" width="16" height="16" rx="3.5"></rect>'
     '<rect x="32" y="52" width="16" height="16" rx="3.5"></rect><rect x="52" y="52" width="16" height="16" rx="3.5"></rect>'
@@ -370,14 +371,14 @@ def proj_badge16(t: Task) -> str:
 def role_badge(t: Task) -> str:
     return (
         '<span style="display:inline-flex;align-items:center;gap:5px;width:84px;flex:none;">'
-        '<span style="width:16px;height:16px;border-radius:50%;background:#ffffff;box-shadow:0 0 0 .5px rgba(0,0,0,.2);color:#3a3a3c;font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;">'
+        '<span style="width:16px;height:16px;border-radius:50%;background:var(--card);box-shadow:0 0 0 .5px var(--ring20);color:var(--fg2);font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;">'
         f'{esc(ROLE_INITIAL[t.r])}</span>{esc(t.r)}</span>'
     )
 
 
 def row_meta(t: Task) -> str:
     return (
-        '<span class="r-meta" style="display:flex;align-items:center;gap:10px;font-size:12px;color:#6e6e73;min-width:0;">'
+        '<span class="r-meta" style="display:flex;align-items:center;gap:10px;font-size:12px;color:var(--fg3);min-width:0;">'
         f'{proj_badge16(t)}{role_badge(t)}'
         f'<span style="width:76px;flex:none;text-align:right;font-variant-numeric:tabular-nums;">{esc(t.time_short)}</span></span>'
     )
@@ -399,26 +400,26 @@ def wait_row(t: Task, i: int) -> str:
     also = ""
     if t.stuck:
         also = (
-            '<span style="flex:none;font-size:11px;line-height:18px;padding:0 6px;border-radius:9px;background:#fff0ef;color:#d70015;">'
+            '<span style="flex:none;font-size:11px;line-height:18px;padding:0 6px;border-radius:9px;background:var(--red-bg);color:var(--red-t);">'
             f'也卡住：<span>{esc(t.reason)}</span></span>'
         )
     return (
-        f'<a class="hv-row r-wrow" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;column-gap:10px;row-gap:6px;align-items:center;padding:10px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:#1d1d1f;">'
-        '<span style="width:16px;height:16px;border-radius:50%;border:1.5px solid #ff9500;box-sizing:border-box;padding:2px;"><span style="display:block;width:100%;height:100%;border-radius:50%;background:#ff9500;"></span></span>'
+        f'<a class="hv-row r-wrow" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;column-gap:10px;row-gap:6px;align-items:center;padding:10px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:var(--fg);">'
+        '<span style="width:16px;height:16px;border-radius:50%;border:1.5px solid var(--orange);box-sizing:border-box;padding:2px;"><span style="display:block;width:100%;height:100%;border-radius:50%;background:var(--orange);"></span></span>'
         '<span style="display:flex;align-items:center;gap:8px;min-width:0;">'
         f'<span title="{esc(t.n)}" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(t.n)}</span>{also}</span>'
         f'{row_meta(t)}'
-        f'<span style="grid-column:2 / -1;font-size:13px;color:#5c3200;background:#fff5e6;border-radius:6px;padding:7px 10px;text-wrap:pretty;">{esc(t.ask)}</span>'
+        f'<span style="grid-column:2 / -1;font-size:13px;color:var(--ask-fg);background:var(--ask-bg);border-radius:6px;padding:7px 10px;text-wrap:pretty;">{esc(t.ask)}</span>'
         '</a>'
     )
 
 
 def stuck_row(t: Task, i: int) -> str:
     return (
-        f'<a class="hv-row r-srow" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;column-gap:10px;row-gap:4px;align-items:center;padding:10px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:#1d1d1f;">'
+        f'<a class="hv-row r-srow" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;column-gap:10px;row-gap:4px;align-items:center;padding:10px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:var(--fg);">'
         f'{ring(t, 16)}'
         f'<span title="{esc(t.n)}" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(t.n)}</span>'
-        f'<span class="r-mcol" style="font-size:12px;font-weight:600;color:#d70015;white-space:nowrap;">{esc(t.reason)}</span>'
+        f'<span class="r-mcol" style="font-size:12px;font-weight:600;color:var(--red-t);white-space:nowrap;">{esc(t.reason)}</span>'
         f'{row_meta(t)}'
         '</a>'
     )
@@ -430,29 +431,29 @@ def section_head(icon: str, title: str, title_color: str, num: object, num_color
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 4px;">'
         f'{icon}<span style="font-size:15px;font-weight:600;{color}">{esc(title)}</span>'
         f'<span style="font-size:15px;font-weight:600;color:{num_color};font-variant-numeric:tabular-nums;">{esc(num)}</span>'
-        f'<span style="font-size:12px;color:#6e6e73;">{note}</span>{tail}</div>'
+        f'<span style="font-size:12px;color:var(--fg3);">{note}</span>{tail}</div>'
     )
 
 
 def board_card(t: Task, extra_cls: str = "") -> str:
-    on, off = "#3a3a3c", "#d1d1d6"
+    on, off = "var(--fg2)", "var(--off)"
     z = TIER_SIZE[t.s]
     b2, b3 = (on if z >= 2 else off), (on if z >= 3 else off)
     rework = f"返工 {t.rw}" if t.rw > 0 else ""
     cls = f"hv-card{(' ' + extra_cls) if extra_cls else ''}"
     return (
-        f'<a class="{cls}" href="{esc(t.href)}" title="{esc(t.path)}" style="display:flex;flex-direction:column;gap:6px;background:#ffffff;border-radius:8px;padding:8px 10px;text-decoration:none;color:#1d1d1f;box-shadow:0 0 0 .5px rgba(0,0,0,.10),0 1px 2px rgba(0,0,0,.06);min-width:0;">'
-        '<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:#6e6e73;min-width:0;">'
-        f'<span{pi_cls(t.pi)} style="width:14px;height:14px;border-radius:4px;background:#e5e5ea;color:#3a3a3c;font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(t.pi)}</span>'
+        f'<a class="{cls}" href="{esc(t.href)}" title="{esc(t.path)}" style="display:flex;flex-direction:column;gap:6px;background:var(--card);border-radius:8px;padding:8px 10px;text-decoration:none;color:var(--fg);box-shadow:var(--sh-card);min-width:0;">'
+        '<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--fg3);min-width:0;">'
+        f'<span{pi_cls(t.pi)} style="width:14px;height:14px;border-radius:4px;background:var(--chip);color:var(--fg2);font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(t.pi)}</span>'
         f'<span title="{esc(t.p)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">{esc(t.p)}</span>'
         f'<span title="{esc(t.s)}档" style="flex:none;display:flex;align-items:flex-end;gap:1.5px;height:10px;">'
         f'<span style="width:3px;height:4px;border-radius:1px;background:{on};"></span>'
         f'<span style="width:3px;height:7px;border-radius:1px;background:{b2};"></span>'
         f'<span style="width:3px;height:10px;border-radius:1px;background:{b3};"></span></span></div>'
         f'<div title="{esc(t.n)}" style="font-size:13px;line-height:1.4;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">{esc(t.n)}</div>'
-        '<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:#6e6e73;min-width:0;">'
+        '<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--fg3);min-width:0;">'
         f'{ring(t, 12)}<span style="white-space:nowrap;">{esc(t.st)}</span>'
-        f'<span style="font-weight:600;color:#d70015;white-space:nowrap;">{esc(rework)}</span><span style="flex:1;"></span>'
+        f'<span style="font-weight:600;color:var(--red-t);white-space:nowrap;">{esc(rework)}</span><span style="flex:1;"></span>'
         f'<span title="{esc(t.u)}" style="color:#8e8e93;font-variant-numeric:tabular-nums;white-space:nowrap;">{esc(t.ago)}</span></div>'
         '</a>'
     )
@@ -481,10 +482,10 @@ def build_columns(tasks: list[Task], ids: dict[str, str]) -> list[Column]:
     for role, own, waits, count in per:
         stuck_own = [t for t in own if t.stuck]
         refs = [
-            {"n": t.n, "anchor": ids["wait"], "tag": "等你决定", "dot": "#ff9500", "tc": "#c45a00", "side": "等你决定" if t.r == role else t.r}
+            {"n": t.n, "anchor": ids["wait"], "tag": "等你决定", "dot": "var(--orange)", "tc": "var(--org-t)", "side": "等你决定" if t.r == role else t.r}
             for t in waits
         ] + [
-            {"n": t.n, "anchor": ids["stuck"], "tag": "卡住", "dot": "#ff3b30", "tc": "#d70015", "side": "卡住 ↑"}
+            {"n": t.n, "anchor": ids["stuck"], "tag": "卡住", "dot": "var(--red)", "tc": "var(--red-t)", "side": "卡住 ↑"}
             for t in stuck_own
         ]
         reg = sorted((t for t in own if not t.stuck), key=lambda t: (COLUMN_ORDER.get(t.st, 9), -t.dt.timestamp()))
@@ -493,10 +494,10 @@ def build_columns(tasks: list[Task], ids: dict[str, str]) -> list[Column]:
 
 
 def col_head_parts(c: Column) -> dict[str, str]:
-    av_bg = "#1d1d1f" if c.is_max else "#ffffff"
-    av_fg = "#ffffff" if c.is_max else ("#3a3a3c" if c.count else "#aeaeb2")
-    name_fg = "#1d1d1f" if c.count else "#aeaeb2"
-    num_fg = ("#1d1d1f" if c.is_max else "#6e6e73") if c.count else "#c7c7cc"
+    av_bg = "var(--inv-bg)" if c.is_max else "var(--card)"
+    av_fg = "var(--inv-fg)" if c.is_max else ("var(--fg2)" if c.count else "var(--fg4)")
+    name_fg = "var(--fg)" if c.count else "var(--fg4)"
+    num_fg = ("var(--fg)" if c.is_max else "var(--fg3)") if c.count else "var(--mute)"
     num_w = "700" if c.is_max else "400"
 
     def pc(n: int) -> str:
@@ -506,15 +507,15 @@ def col_head_parts(c: Column) -> dict[str, str]:
         return f"{int(v) if v == int(v) else repr(v)}%"
 
     avatar = (
-        f'<span style="width:20px;height:20px;border-radius:50%;background:{av_bg};color:{av_fg};box-shadow:0 0 0 .5px rgba(0,0,0,.15);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(ROLE_INITIAL[c.role])}</span>'
+        f'<span style="width:20px;height:20px;border-radius:50%;background:{av_bg};color:{av_fg};box-shadow:0 0 0 .5px var(--ring15);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(ROLE_INITIAL[c.role])}</span>'
     )
     num = f'<span style="color:{num_fg};font-variant-numeric:tabular-nums;font-weight:{num_w};">{c.count}</span>'
     bar_inner = (
-        f'<span style="width:{pc(c.waits)};background:#ff9500;"></span>'
-        f'<span style="width:{pc(c.stuck_n)};background:#ff3b30;"></span>'
-        f'<span style="width:{pc(c.count - c.waits - c.stuck_n)};background:#636366;"></span>'
+        f'<span style="width:{pc(c.waits)};background:var(--orange);"></span>'
+        f'<span style="width:{pc(c.stuck_n)};background:var(--red);"></span>'
+        f'<span style="width:{pc(c.count - c.waits - c.stuck_n)};background:var(--other);"></span>'
     )
-    note = f'<span style="font-size:11px;color:#c45a00;"><span>含等你决定 {c.waits}（停在各环节）</span></span>' if c.waits else ""
+    note = f'<span style="font-size:11px;color:var(--org-t);"><span>含等你决定 {c.waits}（停在各环节）</span></span>' if c.waits else ""
     return {"avatar": avatar, "name_fg": name_fg, "num": num, "bar": bar_inner, "note": note}
 
 
@@ -529,18 +530,18 @@ def cols_board(cols: list[Column], min_h: str) -> str:
     out = ['<div class="only-l" style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:start;">']
     for c in cols:
         h = col_head_parts(c)
-        badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:#ffffff;background:#1d1d1f;border-radius:8px;padding:0 6px;white-space:nowrap;">最多</span>' if c.is_max else ""
+        badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:var(--inv-fg);background:var(--inv-bg);border-radius:8px;padding:0 6px;white-space:nowrap;">最多</span>' if c.is_max else ""
         out.append(
-            f'<div class="fold" style="background:#ebebef;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:6px;min-width:0;min-height:{min_h};box-sizing:border-box;">'
+            f'<div class="fold" style="background:var(--lane);border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:6px;min-width:0;min-height:{min_h};box-sizing:border-box;">'
             '<div style="padding:5px 5px 3px;display:flex;flex-direction:column;gap:6px;">'
             f'<div style="display:flex;align-items:center;gap:6px;">{h["avatar"]}'
             f'<span style="font-weight:600;color:{h["name_fg"]};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">{esc(c.role)}</span>'
             f'{h["num"]}<span style="flex:1;"></span>{badge}</div>'
-            f'<div style="height:3px;border-radius:2px;background:#d8d8dd;display:flex;overflow:hidden;">{h["bar"]}</div>{h["note"]}</div>'
+            f'<div style="height:3px;border-radius:2px;background:var(--track);display:flex;overflow:hidden;">{h["bar"]}</div>{h["note"]}</div>'
         )
         for r in c.refs:
             out.append(
-                f'<a class="hv-ref" href="#{esc(r["anchor"])}" title="{esc(r["n"])}（{esc(r["tag"])}，见上方）" style="display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px dashed #c7c7cc;border-radius:6px;font-size:12px;color:#3a3a3c;text-decoration:none;min-width:0;">'
+                f'<a class="hv-ref" href="#{esc(r["anchor"])}" title="{esc(r["n"])}（{esc(r["tag"])}，见上方）" style="display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px dashed var(--mute);border-radius:6px;font-size:12px;color:var(--fg2);text-decoration:none;min-width:0;">'
                 f'<span style="width:6px;height:6px;border-radius:50%;flex:none;background:{r["dot"]};"></span>'
                 f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">{esc(r["n"])}</span>'
                 f'<span style="flex:none;font-size:11px;color:{r["tc"]};white-space:nowrap;">{esc(r["side"])}</span></a>'
@@ -548,9 +549,9 @@ def cols_board(cols: list[Column], min_h: str) -> str:
         for i, t in enumerate(c.reg):
             out.append(board_card(t, "f6" if i >= 6 else ""))
         if c.count == 0:
-            out.append('<div style="font-size:12px;color:#aeaeb2;padding:2px 5px 4px;">无</div>')
+            out.append('<div style="font-size:12px;color:var(--fg4);padding:2px 5px 4px;">无</div>')
         if len(c.reg) > 6:
-            out.append(more_button(len(c.reg) - 6, "appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font:inherit;font-size:12px;font-weight:500;color:#007aff;cursor:pointer;text-align:left;"))
+            out.append(more_button(len(c.reg) - 6, "appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font:inherit;font-size:12px;font-weight:500;color:var(--blue);cursor:pointer;text-align:left;"))
         out.append("</div>")
     out.append("</div>")
     return "".join(out)
@@ -558,22 +559,22 @@ def cols_board(cols: list[Column], min_h: str) -> str:
 
 def lanes_board(cols: list[Column]) -> str:
     out = ['<div class="only-ml" style="display:flex;flex-direction:column;gap:6px;">']
-    btn = "align-self:flex-start;appearance:none;border:0;background:transparent;border-radius:6px;padding:4px 6px;font:inherit;font-size:12px;font-weight:500;color:#007aff;cursor:pointer;"
+    btn = "align-self:flex-start;appearance:none;border:0;background:transparent;border-radius:6px;padding:4px 6px;font:inherit;font-size:12px;font-weight:500;color:var(--blue);cursor:pointer;"
     for c in cols:
         h = col_head_parts(c)
-        badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:#ffffff;background:#1d1d1f;border-radius:8px;padding:0 6px;">最多</span>' if c.is_max else ""
+        badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:var(--inv-fg);background:var(--inv-bg);border-radius:8px;padding:0 6px;">最多</span>' if c.is_max else ""
         out.append(
-            '<div class="fold r-lane" style="display:grid;gap:10px 12px;background:#ebebef;border-radius:10px;padding:10px;align-items:start;">'
+            '<div class="fold r-lane" style="display:grid;gap:10px 12px;background:var(--lane);border-radius:10px;padding:10px;align-items:start;">'
             '<div style="display:flex;flex-direction:column;gap:6px;padding:2px 2px 0;">'
             f'<div style="display:flex;align-items:center;gap:6px;">{h["avatar"]}<span style="font-weight:600;color:{h["name_fg"]};">{esc(c.role)}</span>{h["num"]}{badge}</div>'
-            f'<div style="height:3px;border-radius:2px;background:#d8d8dd;display:flex;overflow:hidden;max-width:200px;">{h["bar"]}</div>{h["note"]}</div>'
+            f'<div style="height:3px;border-radius:2px;background:var(--track);display:flex;overflow:hidden;max-width:200px;">{h["bar"]}</div>{h["note"]}</div>'
             '<div style="display:flex;flex-direction:column;gap:8px;min-width:0;">'
         )
         if c.refs:
             out.append('<div style="display:flex;flex-wrap:wrap;gap:6px;">')
             for r in c.refs:
                 out.append(
-                    f'<a class="hv-ref" href="#{esc(r["anchor"])}" title="{esc(r["n"])}（{esc(r["tag"])}，见上方）" style="display:flex;align-items:center;gap:6px;max-width:260px;padding:3px 8px;border:1px dashed #c7c7cc;border-radius:6px;font-size:12px;color:#3a3a3c;text-decoration:none;">'
+                    f'<a class="hv-ref" href="#{esc(r["anchor"])}" title="{esc(r["n"])}（{esc(r["tag"])}，见上方）" style="display:flex;align-items:center;gap:6px;max-width:260px;padding:3px 8px;border:1px dashed var(--mute);border-radius:6px;font-size:12px;color:var(--fg2);text-decoration:none;">'
                     f'<span style="width:6px;height:6px;border-radius:50%;flex:none;background:{r["dot"]};"></span>'
                     f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(r["n"])}</span>'
                     f'<span style="flex:none;font-size:11px;color:{r["tc"]};">{esc(r["side"])}</span></a>'
@@ -586,7 +587,7 @@ def lanes_board(cols: list[Column]) -> str:
                 out.append(board_card(t, cls))
             out.append("</div>")
         if c.count == 0:
-            out.append('<div style="font-size:12px;color:#aeaeb2;padding-top:2px;">无</div>')
+            out.append('<div style="font-size:12px;color:var(--fg4);padding-top:2px;">无</div>')
         if len(c.reg) > 6:
             out.append(more_button(len(c.reg) - 6, btn, "only-s"))
         if len(c.reg) > 8:
@@ -601,24 +602,24 @@ def one_board(tasks: list[Task], ids: dict[str, str], min_h: str, title: str = "
     head = ""
     if title:
         head = (
-            f'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 4px 0;border-top:{"0" if first else "1px solid #dcdce1"};">'
-            f'<span{pi_cls(pi)} style="width:20px;height:20px;border-radius:5px;background:#e5e5ea;color:#3a3a3c;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(pi)}</span>'
+            f'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 4px 0;border-top:{"0" if first else "1px solid var(--line)"};">'
+            f'<span{pi_cls(pi)} style="width:20px;height:20px;border-radius:5px;background:var(--chip);color:var(--fg2);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(pi)}</span>'
             f'<span title="{esc(title)}" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:480px;">{esc(title)}</span>'
-            f'<span style="font-size:12px;color:#6e6e73;">{esc(sub)}</span></div>'
+            f'<span style="font-size:12px;color:var(--fg3);">{esc(sub)}</span></div>'
         )
     return f'<div style="display:flex;flex-direction:column;gap:10px;">{head}{cols_board(cols, min_h)}{lanes_board(cols)}</div>'
 
 
 def stat_cell(label: str, n: int, href: str, kind: str) -> str:
     if kind == "wait" and n:
-        bg, sh, dot, lc, fg = "#fff5e6", "0 0 0 1px #ffd8a8", "#ff9500", "#a14a00", "#c45a00"
+        bg, sh, dot, lc, fg = "var(--ask-bg)", "0 0 0 1px var(--wait-bd)", "var(--orange)", "var(--org-h)", "var(--org-t)"
     elif kind == "stuck" and n:
-        bg, sh, dot, lc, fg = "#fff0ef", "0 0 0 1px #ffc9c5", "#ff3b30", "#b0000f", "#d70015"
+        bg, sh, dot, lc, fg = "var(--red-bg)", "0 0 0 1px var(--red-bd)", "var(--red)", "var(--red-h)", "var(--red-t)"
     elif kind in ("wait", "stuck"):
-        bg, sh, dot, lc, fg = "#ffffff", PANEL_SHADOW, "#d1d1d6", "#6e6e73", "#c7c7cc"
+        bg, sh, dot, lc, fg = "var(--card)", PANEL_SHADOW, "var(--off)", "var(--fg3)", "var(--mute)"
     else:
-        dot = "#007aff" if kind == "open" else "#28cd41"
-        bg, sh, lc, fg = "#ffffff", PANEL_SHADOW, "#6e6e73", ("#1d1d1f" if n else "#c7c7cc")
+        dot = "var(--blue)" if kind == "open" else "var(--green)"
+        bg, sh, lc, fg = "var(--card)", PANEL_SHADOW, "var(--fg3)", ("var(--fg)" if n else "var(--mute)")
     return (
         f'<a class="hv-stat" href="{esc(href)}" style="display:flex;flex-direction:column;gap:6px;padding:12px 16px;border-radius:12px;background:{bg};box-shadow:{sh};text-decoration:none;min-width:0;">'
         f'<span style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:{lc};"><span style="width:8px;height:8px;border-radius:50%;background:{dot};"></span>{esc(label)}</span>'
@@ -664,55 +665,55 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
 
     if is_empty:
         out.append(
-            f'<div style="background:#ffffff;border-radius:12px;box-shadow:{PANEL_SHADOW};padding:56px 24px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;">'
-            '<span style="width:36px;height:36px;border-radius:50%;border:2px dashed #c7c7cc;"></span>'
+            f'<div style="background:var(--card);border-radius:12px;box-shadow:{PANEL_SHADOW};padding:56px 24px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;">'
+            '<span style="width:36px;height:36px;border-radius:50%;border:2px dashed var(--mute);"></span>'
             '<div style="font-size:15px;font-weight:600;margin-top:8px;">还没有读到任何任务</div>'
-            f'<div style="font-size:12px;color:#6e6e73;max-width:420px;text-wrap:pretty;">在 {esc("、".join(config_names))} 的任务文件夹里放入 状态.md，然后重新运行脚本。</div></div>'
+            f'<div style="font-size:12px;color:var(--fg3);max-width:420px;text-wrap:pretty;">在 {esc("、".join(config_names))} 的任务文件夹里放入 状态.md，然后重新运行脚本。</div></div>'
         )
     elif not (W + Sn):
         out.append(
-            f'<div style="background:#ffffff;border-radius:10px;box-shadow:{PANEL_SHADOW};padding:12px 14px;display:flex;align-items:center;gap:10px;color:#3a3a3c;">'
-            '<span style="width:16px;height:16px;border-radius:50%;background:#28cd41;color:#ffffff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">✓</span>没有等你拍板或卡住的任务。</div>'
+            f'<div style="background:var(--card);border-radius:10px;box-shadow:{PANEL_SHADOW};padding:12px 14px;display:flex;align-items:center;gap:10px;color:var(--fg2);">'
+            '<span style="width:16px;height:16px;border-radius:50%;background:var(--green);color:#ffffff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">✓</span>没有等你拍板或卡住的任务。</div>'
         )
     if W + Sn:
-        panel = f'<div style="background:#ffffff;border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">'
+        panel = f'<div style="background:var(--card);border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">'
         out.append('<div class="r-attn" style="display:grid;gap:20px;align-items:start;">')
         out.append(f'<section id="{ids["wait"]}" style="display:flex;flex-direction:column;gap:8px;min-width:0;">')
         out.append(section_head(
-            '<span style="width:16px;height:16px;border-radius:50%;background:#ff9500;color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">!</span>',
-            "等你决定", "#a14a00", W, "#c45a00", "停在你这里，拍板后才能往下走"))
+            '<span style="width:16px;height:16px;border-radius:50%;background:var(--orange);color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">!</span>',
+            "等你决定", "var(--org-h)", W, "var(--org-t)", "停在你这里，拍板后才能往下走"))
         out.append(panel)
         if not W:
-            out.append('<div style="padding:11px 14px;color:#aeaeb2;">没有等你拍板的事。</div>')
+            out.append('<div style="padding:11px 14px;color:var(--fg4);">没有等你拍板的事。</div>')
         out.extend(wait_row(t, i) for i, t in enumerate(waiting))
         out.append("</div></section>")
         out.append(f'<section id="{ids["stuck"]}" style="display:flex;flex-direction:column;gap:8px;min-width:0;">')
         out.append(section_head(
-            '<span style="width:16px;height:16px;border-radius:4px;background:#ff3b30;color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">!</span>',
-            "卡住", "#b0000f", Sn, "#d70015", "返工太多或太久没动"))
+            '<span style="width:16px;height:16px;border-radius:4px;background:var(--red);color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">!</span>',
+            "卡住", "var(--red-h)", Sn, "var(--red-t)", "返工太多或太久没动"))
         out.append(panel)
         if not Sn:
-            out.append('<div style="padding:11px 14px;color:#aeaeb2;">没有卡住的任务。</div>')
+            out.append('<div style="padding:11px 14px;color:var(--fg4);">没有卡住的任务。</div>')
         out.extend(stuck_row(t, i) for i, t in enumerate(stuck))
         out.append("</div></section></div>")
 
     if not is_empty:
         # 按环节
         legend = (
-            '<span style="display:flex;gap:12px;font-size:11px;color:#6e6e73;">'
-            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:#ff9500;"></span>等你决定</span>'
-            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:#ff3b30;"></span>卡住</span>'
-            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:#636366;"></span>其他</span></span>'
+            '<span style="display:flex;gap:12px;font-size:11px;color:var(--fg3);">'
+            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:var(--orange);"></span>等你决定</span>'
+            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:var(--red);"></span>卡住</span>'
+            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:var(--other);"></span>其他</span></span>'
         )
         out.append('<section style="display:flex;flex-direction:column;gap:12px;">')
         out.append(
             '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:0 4px;"><span style="font-size:15px;font-weight:600;">按环节</span>'
-            '<span class="v-mixed" style="font-size:12px;color:#6e6e73;">列头数字 = 该员工手上的未完成任务；等你决定计入项目负责人</span>'
-            '<span class="v-project" style="font-size:12px;color:#6e6e73;">每个项目一块看板，列头数字 = 该员工手上的未完成任务</span>'
+            '<span class="v-mixed" style="font-size:12px;color:var(--fg3);">列头数字 = 该员工手上的未完成任务；等你决定计入项目负责人</span>'
+            '<span class="v-project" style="font-size:12px;color:var(--fg3);">每个项目一块看板，列头数字 = 该员工手上的未完成任务</span>'
             f'<span style="flex:1;"></span>{legend}</div>'
         )
         if not open_:
-            out.append('<div style="background:#ebebef;border-radius:10px;padding:14px;color:#6e6e73;">当前没有未完成的任务，7 位员工手上都是空的。</div>')
+            out.append('<div style="background:var(--lane);border-radius:10px;padding:14px;color:var(--fg3);">当前没有未完成的任务，7 位员工手上都是空的。</div>')
         else:
             out.append(f'<div class="v-mixed" style="display:contents;">{one_board(open_, ids, "120px")}</div>')
             boards = []
@@ -746,19 +747,19 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
         note_html = "".join(f'<span class="rg" data-r="{k}">{esc(v)}</span>' for k, v in notes.items())
         out.append(f'<section id="{ids["done"]}" style="display:flex;flex-direction:column;gap:8px;">')
         out.append(section_head(
-            '<span style="width:16px;height:16px;border-radius:50%;background:#28cd41;color:#ffffff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;">✓</span>',
-            "已完成", "", len(done_all), "#6e6e73", note_html,
+            '<span style="width:16px;height:16px;border-radius:50%;background:var(--green);color:#ffffff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;">✓</span>',
+            "已完成", "", len(done_all), "var(--fg3)", note_html,
             f'<span style="flex:1;"></span><div style="{SEG_TRACK}">{seg}</div>'))
-        out.append(f'<div style="background:#ffffff;border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">')
+        out.append(f'<div style="background:var(--card);border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">')
         for k, items in ranges.items():
             out.append(f'<div class="rg" data-r="{k}" style="display:contents;">')
             if not items:
-                out.append(f'<div style="padding:11px 14px;color:#aeaeb2;">{empty_text[k]}</div>')
+                out.append(f'<div style="padding:11px 14px;color:var(--fg4);">{empty_text[k]}</div>')
             for i, t in enumerate(items):
                 out.append(
-                    f'<a class="hv-row r-done" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;gap:12px;align-items:center;padding:8px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:#6e6e73;font-size:12px;">'
-                    '<span style="display:flex;align-items:center;gap:8px;min-width:0;"><span style="width:14px;height:14px;border-radius:50%;background:#28cd41;color:#ffffff;font-size:8px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">✓</span>'
-                    f'<span title="{esc(t.n)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1d1d1f;font-size:13px;">{esc(t.n)}</span></span>'
+                    f'<a class="hv-row r-done" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;gap:12px;align-items:center;padding:8px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:var(--fg3);font-size:12px;">'
+                    '<span style="display:flex;align-items:center;gap:8px;min-width:0;"><span style="width:14px;height:14px;border-radius:50%;background:var(--green);color:#ffffff;font-size:8px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">✓</span>'
+                    f'<span title="{esc(t.n)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);font-size:13px;">{esc(t.n)}</span></span>'
                     f'<span title="{esc(t.p)}" style="display:flex;align-items:center;gap:6px;min-width:0;"><span{pi_cls(t.pi)} style="{PROJ_SQ16}">{esc(t.pi)}</span>'
                     f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(t.p)}</span></span>'
                     f'<span><span>{esc(t.s)}</span>档</span><span>{esc(f"返工 {t.rw} 次" if t.rw > 0 else "—")}</span>'
@@ -770,26 +771,26 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
     if problem_n:
         out.append(f'<section id="{ids["err"]}" style="display:flex;flex-direction:column;gap:8px;">')
         out.append(section_head(
-            '<span style="width:16px;height:16px;border-radius:4px;background:#ff3b30;color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;">!</span>',
-            "格式有误", "", problem_n, "#d70015", "这些没有上看板，改好后重新运行脚本"))
-        out.append(f'<div class="fold" style="background:#ffffff;border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">')
+            '<span style="width:16px;height:16px;border-radius:4px;background:var(--red);color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;">!</span>',
+            "格式有误", "", problem_n, "var(--red-t)", "这些没有上看板，改好后重新运行脚本"))
+        out.append(f'<div class="fold" style="background:var(--card);border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">')
         for m in missing:
             out.append(
-                '<div class="r-err" style="display:grid;gap:4px 16px;padding:8px 14px;border-bottom:1px solid #f2f2f5;font-size:12px;align-items:baseline;background:#fff0ef;">'
-                '<span style="display:flex;gap:8px;align-items:baseline;min-width:0;"><span style="flex:none;font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:#ff3b30;color:#ffffff;font-weight:500;">找不到路径</span>'
-                f'<span title="{esc(m.path)}" style="font-family:ui-monospace,\'SF Mono\',Menlo,monospace;color:#3a3a3c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(m.path)}</span></span>'
-                f'<span style="color:#d70015;">项目「<span>{esc(m.name)}</span>」的目录不存在，检查脚本里配置的路径</span></div>'
+                '<div class="r-err" style="display:grid;gap:4px 16px;padding:8px 14px;border-bottom:1px solid var(--sep);font-size:12px;align-items:baseline;background:var(--red-bg);">'
+                '<span style="display:flex;gap:8px;align-items:baseline;min-width:0;"><span style="flex:none;font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:var(--red);color:#ffffff;font-weight:500;">找不到路径</span>'
+                f'<span title="{esc(m.path)}" style="font-family:ui-monospace,\'SF Mono\',Menlo,monospace;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(m.path)}</span></span>'
+                f'<span style="color:var(--red-t);">项目「<span>{esc(m.name)}</span>」的目录不存在，检查脚本里配置的路径</span></div>'
             )
         for i, e in enumerate(errs):
             short = "…/" + "/".join(e.path.parts[-3:])
             out.append(
                 f'<a class="hv-row r-err{" f5" if i >= 5 else ""}" href="{esc(e.href)}" title="{esc(e.path)}" style="display:grid;gap:4px 16px;padding:8px 14px;border-top:{SEP if i else "0"};font-size:12px;text-decoration:none;align-items:baseline;">'
-                f'<span style="font-family:ui-monospace,\'SF Mono\',Menlo,monospace;color:#3a3a3c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(short)}</span>'
-                f'<span style="color:#d70015;text-wrap:pretty;">{esc(e.msg)}</span></a>'
+                f'<span style="font-family:ui-monospace,\'SF Mono\',Menlo,monospace;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(short)}</span>'
+                f'<span style="color:var(--red-t);text-wrap:pretty;">{esc(e.msg)}</span></a>'
             )
         if len(errs) > 5:
             out.append(
-                '<button type="button" class="tb tb-row" data-act="more" style="display:block;width:100%;appearance:none;border:0;border-top:1px solid #f2f2f5;background:transparent;padding:8px 14px;font:inherit;font-size:12px;font-weight:500;color:#007aff;cursor:pointer;text-align:left;">'
+                '<button type="button" class="tb tb-row" data-act="more" style="display:block;width:100%;appearance:none;border:0;border-top:1px solid var(--sep);background:transparent;padding:8px 14px;font:inherit;font-size:12px;font-weight:500;color:var(--blue);cursor:pointer;text-align:left;">'
                 f'<span class="lb-more">还有 {len(errs) - 5} 条 ›</span><span class="lb-less">收起</span></button>'
             )
         out.append("</div></section>")
@@ -797,7 +798,7 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
     out.append("</main>")
     link = ""
     if problem_n:
-        link = f'<a class="pv lk" data-p="{key}" href="#{ids["err"]}" style="color:#d70015;text-decoration:none;font-weight:500;"><span>{problem_n} 处格式有误或读取失败</span> ›</a>'
+        link = f'<a class="pv lk" data-p="{key}" href="#{ids["err"]}" style="color:var(--red-t);text-decoration:none;font-weight:500;"><span>{problem_n} 处格式有误或读取失败</span> ›</a>'
     return "".join(out), link
 
 
@@ -839,7 +840,7 @@ def project_list(config: dict, good: list[Card], missing_names: set[str]) -> lis
 def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, missing: list[Missing], *,
            link: Callable[[Path], str] = file_href, stamp: str | None = None, extra_script: str = "",
            extra_css: str = "") -> str:
-    """生成整页 HTML。默认参数就是静态模式（输出与 B01 逐字节一致）。
+    """生成整页 HTML。默认参数就是静态模式（B26 起颜色改成主题变量，结构与 B01 一致）。
 
     服务模式（serve.py）传入：link = 状态卡链接，stamp = 顶部那行小字，extra_script = 追加在页尾的脚本，
     extra_css = 追加在样式表末尾的规则（详情面板）。
@@ -881,26 +882,26 @@ def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, miss
         )
     for m in missing:
         seg_proj.append(
-            f'<button type="button" class="seg" disabled title="找不到路径：{esc(m.path)}" style="{SEG_BTN}padding:0 10px;cursor:not-allowed;color:#d70015;display:inline-flex;align-items:center;gap:6px;max-width:200px;">'
+            f'<button type="button" class="seg" disabled title="找不到路径：{esc(m.path)}" style="{SEG_BTN}padding:0 10px;cursor:not-allowed;color:var(--red-t);display:inline-flex;align-items:center;gap:6px;max-width:200px;">'
             f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(m.name)}</span>'
-            '<span style="flex:none;color:#d70015;font-variant-numeric:tabular-nums;font-weight:400;">⚠</span></button>'
+            '<span style="flex:none;color:var(--red-t);font-variant-numeric:tabular-nums;font-weight:400;">⚠</span></button>'
         )
     seg_view = "".join(
         f'<button type="button" class="seg" data-set="view" data-k="{k}" style="{SEG_BTN}padding:0 12px;cursor:pointer;">{label}</button>'
         for k, label in (("mixed", "混排"), ("project", "按项目"))
     )
     header = (
-        '<header style="background:rgba(246,246,248,.94);border-bottom:1px solid #dcdce1;">'
+        '<header style="background:var(--header);border-bottom:1px solid var(--line);">'
         f'<div class="r-h1" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-height:52px;box-sizing:border-box;">{LOGO}'
-        '<div style="display:flex;flex-direction:column;min-width:0;"><span style="font-size:15px;line-height:1.2;"><span style="font-weight:700;">SoloCo</span> <span style="font-weight:500;color:#3a3a3c;">看板</span></span>'
-        f'<span style="font-size:11px;color:#6e6e73;font-variant-numeric:tabular-nums;">{esc(stamp)}</span></div>'
+        '<div style="display:flex;flex-direction:column;min-width:0;"><span style="font-size:15px;line-height:1.2;"><span style="font-weight:700;">SoloCo</span> <span style="font-weight:500;color:var(--fg2);">看板</span></span>'
+        f'<span style="font-size:11px;color:var(--fg3);font-variant-numeric:tabular-nums;">{esc(stamp)}</span></div>'
         '<span style="flex:1;"></span>'
-        f'<div style="display:flex;align-items:center;gap:8px;"><span style="font-size:12px;color:#6e6e73;">视图</span><div style="{SEG_TRACK}">{seg_view}</div></div></div>'
+        f'<div style="display:flex;align-items:center;gap:8px;"><span style="font-size:12px;color:var(--fg3);">视图</span><div style="{SEG_TRACK}">{seg_view}</div>{THEME_BUTTON}</div></div>'
         '<div class="r-h2" style="display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;">'
-        '<div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;"><span style="font-size:12px;color:#6e6e73;">项目</span>'
-        f'<div style="display:inline-flex;flex-wrap:wrap;padding:2px;border-radius:7px;background:rgba(118,118,128,.12);gap:2px;max-width:100%;">{"".join(seg_proj)}</div></div>'
+        '<div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;"><span style="font-size:12px;color:var(--fg3);">项目</span>'
+        f'<div style="display:inline-flex;flex-wrap:wrap;padding:2px;border-radius:7px;background:var(--seg-track);gap:2px;max-width:100%;">{"".join(seg_proj)}</div></div>'
         '<span style="flex:1;"></span>'
-        f'<div style="font-size:11px;color:#6e6e73;display:flex;gap:8px;flex-wrap:wrap;"><span>卡住 = 未完成，且返工 ≥ 2 次或超过 {stale_days} 天没更新</span>{"".join(links)}</div>'
+        f'<div style="font-size:11px;color:var(--fg3);display:flex;gap:8px;flex-wrap:wrap;"><span>卡住 = 未完成，且返工 ≥ 2 次或超过 {stale_days} 天没更新</span>{"".join(links)}</div>'
         '</div></header>'
     )
 
@@ -910,24 +911,24 @@ def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, miss
         + [f'body[data-project="{k}"] .seg[data-set="project"][data-k="{k}"]' for k in keys.values()]
         + [f'body[data-range="{r}"] .seg[data-set="range"][data-k="{r}"]' for r in ("10", "7d", "today")]
     )
-    css = CSS + pv_rules + sel_rules + "{background:#ffffff;color:#1d1d1f;box-shadow:0 1px 2px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.06)}" + extra_css
+    css = THEME_CSS + CSS + pv_rules + sel_rules + "{background:var(--card);color:var(--fg);box-shadow:var(--sh-seg)}" + extra_css
     name_map = json.dumps({name: key for name, key in keys.items()}, ensure_ascii=True)
     name_map = name_map.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    script = SCRIPT.replace("__MAP__", name_map).replace("__KEY__", STORAGE_KEY)
+    script = SCRIPT.replace("__MAP__", name_map).replace("__KEY__", STORAGE_KEY).replace("__TK__", THEME_KEY)
 
     return (
         '<!DOCTYPE html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<title>SoloCo 看板</title>{FAVICON_LINK}<style>{css}</style></head>'
+        f'<title>SoloCo 看板</title>{FAVICON_LINK}<style>{css}</style><script>{THEME_HEAD_SCRIPT.replace("__TK__", THEME_KEY)}</script></head>'
         '<body data-view="mixed" data-project="p0" data-range="10">'
         f'<script>{script}</script>'
-        "<div style=\"width:100%;background:#f5f5f7;color:#1d1d1f;font:13px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Helvetica Neue',sans-serif;-webkit-font-smoothing:antialiased;\">"
+        "<div style=\"width:100%;background:var(--bg);color:var(--fg);font:13px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Helvetica Neue',sans-serif;-webkit-font-smoothing:antialiased;\">"
         f'{header}{"".join(mains)}</div>{f"<script>{extra_script}</script>" if extra_script else ""}</body></html>\n'
     )
 
 
 # 断点与设计说明 2.3 一致：S < 900 ≤ M < 1180 ≤ L < 1600 ≤ XL；这里先写 S 的值，再按宽度覆盖。
 CSS = """
-html{background:#f5f5f7}body{margin:0}
+html{background:var(--bg)}body{margin:0}
 .r-h1{padding:8px 16px}.r-h2{padding:0 16px 10px}.r-main{padding:20px 16px 32px}
 .r-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.r-attn{grid-template-columns:minmax(0,1fr)}
 .r-wrow,.r-srow{grid-template-columns:16px minmax(0,1fr)}
@@ -954,15 +955,82 @@ html{background:#f5f5f7}body{margin:0}
 .lb-less,.ex .lb-more{display:none}.ex .lb-less{display:inline}
 body[data-view="mixed"] .v-project,body[data-view="project"] .v-mixed{display:none!important}
 body[data-range="10"] .rg:not([data-r="10"]),body[data-range="7d"] .rg:not([data-r="7d"]),body[data-range="today"] .rg:not([data-r="today"]){display:none!important}
-.seg{background:transparent;color:#3a3a3c;box-shadow:none}
-.seg:not(:disabled):hover{background:rgba(0,0,0,.05)}.seg:not(:disabled):active{background:rgba(0,0,0,.09)}
-.seg:focus-visible,.tb:focus-visible,a:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.35)!important}
-.tb:hover{background:rgba(0,122,255,.08)!important}.tb:active{color:#0062cc!important}.tb-row:hover{background:#fafafc!important}
-.hv-row:hover{background:#fafafc!important}.hv-card:hover{box-shadow:0 0 0 .5px rgba(0,0,0,.16),0 4px 12px rgba(0,0,0,.10)!important}
-.hv-stat:hover{filter:brightness(.98)}.hv-ref:hover{background:#f5f5f7}.lk:hover{text-decoration:underline!important}
+.seg{background:transparent;color:var(--fg2);box-shadow:none}
+.seg:not(:disabled):hover{background:var(--press1)}.seg:not(:disabled):active{background:var(--press2)}
+.seg:focus-visible,.tb:focus-visible,.thm:focus-visible,a:focus-visible{outline:none;box-shadow:0 0 0 3px var(--focus)!important}
+.tb:hover{background:var(--blue-a)!important}.tb:active{color:var(--blue-t)!important}.tb-row:hover{background:var(--hover)!important}
+.hv-row:hover{background:var(--hover)!important}.hv-card:hover{box-shadow:var(--sh-hover)!important}
+.hv-stat:hover{filter:var(--stat-hover)}.hv-ref:hover{background:var(--bg)}.lk:hover{text-decoration:underline!important}
+.thm:hover{background:var(--seg-track)!important}.thm:active{background:var(--press2)!important}
 .pi2{width:auto!important;min-width:14px;padding:0 2px;box-sizing:border-box}
 section[tabindex="-1"]:focus{outline:none}
 """
+
+# 深浅两套颜色（B26）。暗色值照抄 BoardDark 稿；稿里没有的（详情面板、按下、焦点环、遮罩等）按同一规律推，见开发说明。
+# 页面上所有颜色都写 var(--名字)；标签页图标（FAVICON_SVG）和彩色图标上的白字不随主题变。
+THEME_LIGHT = {
+    "bg": "#f5f5f7", "fg": "#1d1d1f", "fg2": "#3a3a3c", "fg3": "#6e6e73", "fg4": "#aeaeb2",
+    "mute": "#c7c7cc", "off": "#d1d1d6", "other": "#636366", "card": "#ffffff",
+    "inv-bg": "#1d1d1f", "inv-fg": "#ffffff", "chip": "#e5e5ea", "lane": "#ebebef", "track": "#d8d8dd",
+    "sep": "#f2f2f5", "line": "#dcdce1", "hover": "#fafafc", "header": "rgba(246,246,248,.94)",
+    "seg-track": "rgba(118,118,128,.12)", "logo1": "#3a3a3c", "logo2": "#1d1d1f",
+    "orange": "#ff9500", "red": "#ff3b30", "green": "#28cd41", "blue": "#007aff", "blue-t": "#0062cc",
+    "blue-a": "rgba(0,122,255,.08)", "focus": "rgba(0,122,255,.35)",
+    "red-t": "#d70015", "red-h": "#b0000f", "org-t": "#c45a00", "org-h": "#a14a00",
+    "ask-fg": "#5c3200", "ask-bg": "#fff5e6", "red-bg": "#fff0ef", "wait-bd": "#ffd8a8", "red-bd": "#ffc9c5",
+    "sh-panel": "0 0 0 .5px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)",
+    "sh-card": "0 0 0 .5px rgba(0,0,0,.10),0 1px 2px rgba(0,0,0,.06)",
+    "sh-hover": "0 0 0 .5px rgba(0,0,0,.16),0 4px 12px rgba(0,0,0,.10)",
+    "sh-seg": "0 1px 2px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.06)",
+    "ring20": "rgba(0,0,0,.2)", "ring15": "rgba(0,0,0,.15)", "ring08": "rgba(0,0,0,.08)",
+    "press1": "rgba(0,0,0,.05)", "press2": "rgba(0,0,0,.09)", "scrim": "rgba(0,0,0,.09)",
+    "stat-hover": "brightness(.98)",
+}
+THEME_DARK = {
+    "bg": "#1c1c1e", "fg": "#f5f5f7", "fg2": "#d1d1d6", "fg3": "#98989d", "fg4": "#636366",
+    "mute": "#545458", "off": "#48484a", "other": "#aeaeb2", "card": "#2c2c2e",
+    "inv-bg": "#f5f5f7", "inv-fg": "#1c1c1e", "chip": "#3a3a3c", "lane": "#242426", "track": "#3a3a3c",
+    "sep": "#38383a", "line": "#3a3a3c", "hover": "#323235", "header": "rgba(36,36,38,.94)",
+    "seg-track": "rgba(118,118,128,.24)", "logo1": "#48484a", "logo2": "#2c2c2e",
+    "orange": "#ff9f0a", "red": "#ff453a", "green": "#32d74b", "blue": "#0a84ff", "blue-t": "#409cff",
+    "blue-a": "rgba(10,132,255,.16)", "focus": "rgba(10,132,255,.5)",
+    "red-t": "#ff6961", "red-h": "#ff6961", "org-t": "#ffb340", "org-h": "#ffb340",
+    "ask-fg": "#ffd9a0", "ask-bg": "#3a2a12", "red-bg": "#3a1f1e", "wait-bd": "#6b4a1a", "red-bd": "#6b2a27",
+    "sh-panel": "0 0 0 .5px rgba(255,255,255,.08),0 1px 3px rgba(0,0,0,.3)",
+    "sh-card": "0 0 0 .5px rgba(255,255,255,.10),0 1px 2px rgba(0,0,0,.3)",
+    "sh-hover": "0 0 0 .5px rgba(255,255,255,.16),0 4px 12px rgba(0,0,0,.4)",
+    "sh-seg": "0 1px 2px rgba(0,0,0,.4),0 0 0 .5px rgba(255,255,255,.06)",
+    "ring20": "rgba(255,255,255,.2)", "ring15": "rgba(255,255,255,.15)", "ring08": "rgba(255,255,255,.08)",
+    "press1": "rgba(255,255,255,.06)", "press2": "rgba(255,255,255,.1)", "scrim": "rgba(0,0,0,.4)",
+    "stat-hover": "brightness(1.12)",
+}
+
+
+def theme_vars(theme: dict[str, str], scheme: str) -> str:
+    return f"color-scheme:{scheme};" + "".join(f"--{k}:{v};" for k, v in theme.items())
+
+
+# 默认跟随系统；<html data-theme="light|dark"> 是手动选择，压过系统设置。
+THEME_CSS = (
+    ":root{" + theme_vars(THEME_LIGHT, "light") + "}"
+    '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){' + theme_vars(THEME_DARK, "dark") + "}}"
+    ':root[data-theme="dark"]{' + theme_vars(THEME_DARK, "dark") + "}"
+)
+
+# 放在 <head> 里、样式表之后：页面画出来之前就定好主题，刷新（含服务模式 30 秒自动重载）不闪。
+THEME_HEAD_SCRIPT = (
+    "(function(){try{var t=localStorage.getItem('__TK__');"
+    "if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();"
+)
+
+# 切换按钮：图形照官网稿（Site.dc.html）右上角的半圆图标。点一下换成和当前相反的主题并记住。
+THEME_BUTTON = (
+    '<button type="button" class="thm" data-act="theme" aria-label="切换深色 / 浅色" title="切换深色 / 浅色" '
+    'style="appearance:none;border:0;background:transparent;width:36px;height:36px;border-radius:999px;cursor:pointer;'
+    'display:flex;align-items:center;justify-content:center;flex:none;color:var(--fg2);padding:0;">'
+    '<span style="width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1.5px currentColor;'
+    'background:linear-gradient(90deg,currentColor 50%,transparent 50%);"></span></button>'
+)
 
 # 只存三项选择（视图、项目、已完成范围）；读不到或值无效时用默认值。
 # 页内跳转（href="#…"）：普通点击由脚本滚动并把焦点移到目标区块，不改地址栏、不加历史记录；
@@ -974,7 +1042,10 @@ if(s.range==='10'||s.range==='7d'||s.range==='today')b.setAttribute('data-range'
 function save(){try{localStorage.setItem(K,JSON.stringify({view:b.getAttribute('data-view'),project:N[b.getAttribute('data-project')]||'全部',range:b.getAttribute('data-range')}));}catch(e){}}
 document.addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('button');if(!t||t.disabled)return;
 var set=t.getAttribute('data-set');if(set){b.setAttribute('data-'+set,t.getAttribute('data-k'));save();return;}
-if(t.getAttribute('data-act')==='more'){var f=t.closest('.fold');if(f)f.classList.toggle('ex');}});
+if(t.getAttribute('data-act')==='more'){var f=t.closest('.fold');if(f)f.classList.toggle('ex');}
+if(t.getAttribute('data-act')==='theme'){var r=document.documentElement,cur=r.getAttribute('data-theme');
+if(cur!=='light'&&cur!=='dark')cur=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+var nx=cur==='dark'?'light':'dark';r.setAttribute('data-theme',nx);try{localStorage.setItem('__TK__',nx);}catch(e){}}});
 function jump(id,focus){if(!id||id==='top'){window.scrollTo(0,0);return;}var el=document.getElementById(id);if(!el)return;el.scrollIntoView();
 if(focus){if(!el.hasAttribute('tabindex'))el.setAttribute('tabindex','-1');try{el.focus({preventScroll:true});}catch(e){}}}
 function hid(h){try{return decodeURIComponent(h);}catch(e){return h;}}

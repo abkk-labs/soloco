@@ -111,14 +111,17 @@ class RenderTest(Base):
 
     def test_project_names_in_script_are_safe(self):
         out = self.render([self.card("a", 项目="</script><b>x")])
-        script = out.split("<script>", 1)[1].split("</script>", 1)[0]
+        script = out.split("</head>", 1)[1].split("<script>", 1)[1].split("</script>", 1)[0]  # body 开头的脚本
         self.assertNotIn("</script", script)
         self.assertIn("\\u003c/script\\u003e", script)
 
     def test_localstorage_only_three_choices(self):
         out = self.render([self.card("a")])
-        script = out.split("<script>", 1)[1].split("</script>", 1)[0]
-        self.assertEqual(script.count("localStorage.setItem"), 1)
+        script = out.split("</head>", 1)[1].split("<script>", 1)[1].split("</script>", 1)[0]
+        # 两处写入：三项选择存在 soloco-board，主题单独存在 soloco-board-theme（B26）
+        self.assertEqual(script.count("localStorage.setItem"), 2)
+        self.assertEqual(script.count("localStorage.setItem(K,"), 1)
+        self.assertIn("localStorage.setItem('soloco-board-theme',nx)", script)
         self.assertIn("{view:b.getAttribute('data-view'),project:", script)
         self.assertIn("range:b.getAttribute('data-range')}", script)
 
@@ -463,6 +466,121 @@ class AnchorTest(Base):
     def test_hashchange_also_cleared(self):
         out = self.run_js({})
         self.assertEqual(out["afterHashchange"], {"scroll": ["top:0,0", "p0-stuck", "p0-wait"], "url": "/"})
+
+
+
+# ---------------------------------------------------------------- 暗色主题（B26）
+
+THEME_HARNESS = r"""
+var store=STORE,attrs={},dark=DARK,sets=[];
+var root={getAttribute:function(k){return k in attrs?attrs[k]:null;},setAttribute:function(k,v){attrs[k]=v;}};
+var localStorage={getItem:function(k){return k in store?store[k]:null;},setItem:function(k,v){store[k]=String(v);sets.push(k);}};
+var L={};
+var body={getAttribute:function(){return null;},setAttribute:function(){}};
+var document={documentElement:root,body:body,readyState:'complete',getElementById:function(){return null;},
+  addEventListener:function(t,f){(L[t]=L[t]||[]).push(f);}};
+function matchMedia(q){return {matches:q.indexOf('dark')>=0&&dark};}
+var window={matchMedia:matchMedia,addEventListener:function(){},scrollTo:function(){}};
+var location={pathname:'/',search:'',hash:''},history={state:null,replaceState:function(){}};
+eval(HEAD);var out={afterHead:root.getAttribute('data-theme')};
+eval(SCRIPT);
+var btn={disabled:false,getAttribute:function(k){return k==='data-act'?'theme':null;}};
+function click(){(L.click||[]).forEach(function(f){f({target:{closest:function(s){return s==='button'?btn:null;}},button:0,defaultPrevented:false});});}
+click();out.click1=root.getAttribute('data-theme');out.saved1=store[TK];
+click();out.click2=root.getAttribute('data-theme');out.saved2=store[TK];
+out.keys=sets.filter(function(k,i){return sets.indexOf(k)===i;});
+console.log(JSON.stringify(out));
+"""
+
+
+def luminance(hex_color: str) -> float:
+    def ch(v: int) -> float:
+        c = v / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+
+
+def contrast(a: str, b: str) -> float:
+    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+class ThemeTest(Base):
+    def test_both_themes_in_css(self):
+        out = self.render([self.card("a")])
+        style = out.split("<style>", 1)[1].split("</style>", 1)[0]
+        self.assertIn(":root{color-scheme:light;--bg:#f5f5f7;--fg:#1d1d1f;", style)
+        self.assertIn('@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1c1c1e;--fg:#f5f5f7;', style)
+        self.assertIn(':root[data-theme="dark"]{color-scheme:dark;--bg:#1c1c1e;', style)
+        self.assertEqual(set(build.THEME_LIGHT), set(build.THEME_DARK))
+
+    def test_every_var_defined(self):
+        import serve  # noqa: E402  看板页 + 详情面板用到的变量都要在两套主题里有值
+        out = self.render([self.card("a", 状态="等你决定", 等你决定="x"), self.card("b", 返工次数="3"), self.card("c", 状态="已完成")])
+        used = set(re.findall(r"var\(--([a-z0-9-]+)\)", out + serve.PANEL_CSS + serve.PANEL_SCRIPT))
+        self.assertTrue(used)
+        self.assertEqual(used - set(build.THEME_LIGHT), set())
+
+    def test_no_hardcoded_colors_left(self):
+        # 主题变量以外只允许：彩色图标上的白字、LOGO 白块、#8e8e93（深浅稿同色）、LOGO 阴影
+        out = self.render([self.card("a", 状态="等你决定", 等你决定="x"), self.card("b", 返工次数="3"), self.card("c", 状态="已完成")],
+                          missing=[build.Missing("Birch", "/nope")])
+        body = out.split("</head>", 1)[1]
+        self.assertEqual(set(re.findall(r"#[0-9a-fA-F]{6}\b", body)), {"#ffffff", "#8e8e93"})
+        self.assertEqual(set(re.findall(r"rgba\([^)]*\)", body)), {"rgba(0,0,0,.2)"})
+
+    def test_head_script_sets_theme_before_body(self):
+        out = self.render([self.card("a")])
+        head = out.split("</head>", 1)[0]
+        self.assertIn("localStorage.getItem('soloco-board-theme')", head)
+        self.assertIn("document.documentElement.setAttribute('data-theme',t)", head)
+        self.assertLess(head.index("<style>"), head.index("<script>"))
+
+    def test_toggle_button_in_header(self):
+        out = self.render([self.card("a")])
+        header = out.split("<header", 1)[1].split("</header>", 1)[0]
+        self.assertEqual(header.count('data-act="theme"'), 1)
+        self.assertIn('aria-label="切换深色 / 浅色"', header)
+        self.assertIn("background:linear-gradient(90deg,currentColor 50%,transparent 50%)", header)
+
+    def run_theme(self, store: dict, dark: bool) -> dict:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("本机没有 node，跳过页面脚本测试")
+        head = build.THEME_HEAD_SCRIPT.replace("__TK__", build.THEME_KEY)
+        script = build.SCRIPT.replace("__MAP__", '{"全部":"p0"}').replace("__KEY__", "soloco-board").replace("__TK__", build.THEME_KEY)
+        code = (f"var HEAD={json.dumps(head)},SCRIPT={json.dumps(script)},STORE={json.dumps(store)},"
+                f"DARK={json.dumps(dark)},TK={json.dumps(build.THEME_KEY)};" + THEME_HARNESS)
+        r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_follow_system_then_toggle(self):
+        out = self.run_theme({}, dark=True)
+        self.assertIsNone(out["afterHead"])  # 没选过：不写属性，交给 prefers-color-scheme
+        self.assertEqual((out["click1"], out["saved1"]), ("light", "light"))  # 系统深色 → 点一下变浅色
+        self.assertEqual((out["click2"], out["saved2"]), ("dark", "dark"))
+        self.assertEqual(out["keys"], ["soloco-board-theme"])  # 只写主题这一个 key
+        out = self.run_theme({}, dark=False)
+        self.assertEqual(out["click1"], "dark")
+
+    def test_saved_choice_restored(self):
+        out = self.run_theme({"soloco-board-theme": "dark"}, dark=False)
+        self.assertEqual(out["afterHead"], "dark")
+        self.assertEqual(out["click1"], "light")
+        out = self.run_theme({"soloco-board-theme": "<bad>"}, dark=False)
+        self.assertIsNone(out["afterHead"])  # 无效值忽略
+
+    def test_text_contrast(self):
+        # 正文和状态文字在两套主题里都 ≥ 4.5:1；占位灰（fg4）、蓝色按钮字照设计稿，不在此列（见开发说明）
+        for theme in (build.THEME_LIGHT, build.THEME_DARK):
+            for fg, bg in (("fg", "bg"), ("fg", "card"), ("fg", "lane"), ("fg2", "card"), ("fg2", "bg"), ("fg3", "card"), ("fg3", "bg"),
+                           ("red-t", "card"), ("red-t", "red-bg"), ("ask-fg", "ask-bg"), ("org-h", "ask-bg"), ("red-h", "red-bg"),
+                           ("inv-fg", "inv-bg")):
+                self.assertGreaterEqual(contrast(theme[fg], theme[bg]), 4.5, (fg, bg, theme[fg], theme[bg]))
+        for fg, bg in (("org-t", "card"), ("org-t", "lane"), ("fg3", "lane")):  # 浅色稿原值低于 4.5，暗色要达标
+            self.assertGreaterEqual(contrast(build.THEME_DARK[fg], build.THEME_DARK[bg]), 4.5, (fg, bg))
 
 
 if __name__ == "__main__":
