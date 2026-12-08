@@ -4,7 +4,7 @@
     python3 -B docs/reports/2026-12-08-B24-官网/检查脚本/check_site.py
 
 检查：
-1. 页面上两段安装指令、README“最快上手”代码块三者逐字相同；
+1. 页面上的安装指令（定稿 v2 起只有首屏一段）和 README“最快上手”代码块逐字相同；
 2. site/ 里除 GitHub 仓库链接外没有任何 http(s) 外链，也没有 // 开头的协议相对地址
    （og:url / og:image 指向本站最终地址，单独列出，不算外部资源）；
 3. 禁用词、本机路径、邮箱；示例名只用 Meadow / Birch / Summit / Driftwood / Marble 之外的不检查；
@@ -37,8 +37,8 @@ for i, p in enumerate(pres, 1):
     print(f"页面第 {i} 段安装指令与 README 逐字相同：{'是' if ok else '否'}")
     if not ok:
         fails.append(f"第 {i} 段安装指令和 README 不一致")
-if len(pres) != 2:
-    fails.append(f"安装指令应有 2 段，实际 {len(pres)}")
+if len(pres) != 1:
+    fails.append(f"安装指令应有 1 段，实际 {len(pres)}")
 
 # 2. 外链
 OWN_SITE = "https://soloco.pages.dev/"

@@ -35,52 +35,50 @@
     syncButton();
   }
 
-  // ---------- 复制安装指令 ----------
+  // ---------- 复制安装指令（只在首屏一处） ----------
   // 复制的就是页面上 <pre> 里的文字，和 README“最快上手”代码块逐字相同。
   // 剪贴板可用：按钮变“已复制”，2 秒后复原；不可用或被拒：选中整段，提示手动复制，6 秒后复原。
+  var box = document.getElementById('install');
+  var button = box && box.querySelector('.copy-btn');
+  var pre = box && box.querySelector('pre');
+  var msg = box && box.querySelector('.copy-msg');
+  if (!button || !pre) return;
   var isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
   var STATES = {
     idle: { icon: '⧉', label: '复制', msg: '' },
     done: { icon: '✓', label: '已复制', msg: '已复制，粘贴给你的 AI 就行。' },
     manual: { icon: '⌘', label: '已选中', msg: '已帮你选中这段话，按 ' + (isMac ? '⌘C' : 'Ctrl+C') + ' 复制。' }
   };
+  var timer = null;
 
-  Array.prototype.forEach.call(document.querySelectorAll('[data-copy]'), function (box) {
-    var button = box.querySelector('.copy-btn');
-    var pre = box.querySelector('pre');
-    var msg = box.querySelector('.copy-msg');
-    var timer = null;
-    if (!button || !pre) return;
-
-    function set(state, ms) {
-      var s = STATES[state];
-      button.setAttribute('data-state', state);
-      pre.setAttribute('data-state', state);
-      button.querySelector('.ico').textContent = s.icon;
-      button.querySelector('.lbl').textContent = s.label;
-      if (msg) { msg.setAttribute('data-state', state); msg.textContent = s.msg; }
-      clearTimeout(timer);
-      if (ms) timer = setTimeout(function () { set('idle'); }, ms);
-    }
-    function manual() {
-      try {
-        var r = document.createRange();
-        r.selectNodeContents(pre);
-        var sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(r);
-      } catch (e) {}
-      set('manual', 6000);
-    }
-    button.addEventListener('click', function () {
-      var text = pre.textContent;
-      try {
-        if (navigator.clipboard && window.isSecureContext) {
-          navigator.clipboard.writeText(text).then(function () { set('done', 2000); }, manual);
-        } else {
-          manual();
-        }
-      } catch (e) { manual(); }
-    });
+  function set(state, ms) {
+    var st = STATES[state];
+    button.setAttribute('data-state', state);
+    pre.setAttribute('data-state', state);
+    button.querySelector('.ico').textContent = st.icon;
+    button.querySelector('.lbl').textContent = st.label;
+    if (msg) { msg.setAttribute('data-state', state); msg.textContent = st.msg; }
+    clearTimeout(timer);
+    if (ms) timer = setTimeout(function () { set('idle'); }, ms);
+  }
+  function manual() {
+    try {
+      var r = document.createRange();
+      r.selectNodeContents(pre);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    } catch (e) {}
+    set('manual', 6000);
+  }
+  button.addEventListener('click', function () {
+    var text = pre.textContent;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(function () { set('done', 2000); }, manual);
+      } else {
+        manual();
+      }
+    } catch (e) { manual(); }
   });
 })();

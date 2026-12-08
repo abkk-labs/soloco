@@ -11,7 +11,7 @@
 <body>
 <x-dc>
 <helmet><style>html{scroll-behavior:smooth}body{margin:0}a{color:inherit}a:hover{color:inherit}@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}</style></helmet>
-<div ref="{{ rootRef }}" style="--bg:{{ t.bg }};--bg2:{{ t.bg2 }};--card:{{ t.card }};--soft:{{ t.soft }};--line:{{ t.line }};--line2:{{ t.line2 }};--ink:{{ t.ink }};--ink2:{{ t.ink2 }};--muted:{{ t.muted }};--faint:{{ t.faint }};--acc:{{ t.acc }};--accInk:{{ t.accInk }};--accBg:{{ t.accBg }};--green:{{ t.green }};--term:{{ t.term }};--termLine:{{ t.termLine }};--sh:{{ t.sh }};--shL:{{ t.shL }};--dot:{{ t.dot }};width:100%;background:var(--bg);color:var(--ink);font:400 {{ L.body }}/1.7 -apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif;-webkit-font-smoothing:antialiased;">
+<div ref="{{ rootRef }}" style="--bg:{{ t.bg }};--bg2:{{ t.bg2 }};--card:{{ t.card }};--soft:{{ t.soft }};--line:{{ t.line }};--line2:{{ t.line2 }};--ink:{{ t.ink }};--ink2:{{ t.ink2 }};--muted:{{ t.muted }};--faint:{{ t.faint }};--acc:{{ t.acc }};--accInk:{{ t.accInk }};--accBg:{{ t.accBg }};--green:{{ t.green }};--term:{{ t.term }};--termLine:{{ t.termLine }};--sh:{{ t.sh }};--shL:{{ t.shL }};--dot:{{ t.dot }};width:100%;background:var(--bg);color:var(--ink);font:400 {{ L.body }}/1.7 -apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif;-webkit-font-smoothing:antialiased;word-break:keep-all;overflow-wrap:anywhere;line-break:strict;">
 
 <header style="position:sticky;top:0;z-index:20;background:{{ t.navBg }};backdrop-filter:saturate(1.8) blur(12px);-webkit-backdrop-filter:saturate(1.8) blur(12px);border-bottom:1px solid var(--line);">
 <div style="max-width:1200px;margin:0 auto;padding:0 {{ L.gx }};height:60px;display:flex;align-items:center;gap:20px;">
@@ -214,21 +214,15 @@
 </section>
 
 <section style="border-top:1px solid var(--line);padding:{{ L.secY }} {{ L.gx }};">
-<div style="display:grid;grid-template-columns:{{ L.heroCols }};gap:{{ L.heroGap }};align-items:center;">
-<div>
-<h2 style="margin:0;font-size:{{ L.h2Big }};line-height:1.1;font-weight:700;letter-spacing:-.03em;">适合你吗？</h2>
-<p style="margin:20px 0 0;font-size:{{ L.lead }};line-height:1.75;color:var(--muted);max-width:540px;text-wrap:pretty;">这套员工和规矩来自一个人的项目经历，不一定适合你的团队和工作方式。最推荐的用法是 fork 一份，照你自己踩过的坑改成你的员工。用的时候卡住了、某条规矩不适合你、看板有 bug，都欢迎提 issue 和 PR。</p>
-<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:28px;">
-<a href="https://github.com/abkk-labs/soloco" style="display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 20px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:15px;font-weight:500;text-decoration:none;" style-hover="opacity:.86;color:var(--bg);">在 GitHub 上看</a>
-<a href="https://github.com/abkk-labs/soloco/blob/main/CONTRIBUTING.md" style="display:inline-flex;align-items:center;height:42px;padding:0 20px;border-radius:999px;color:var(--ink);font-size:15px;font-weight:500;text-decoration:none;box-shadow:inset 0 0 0 1px var(--line2);" style-hover="background:var(--soft);">怎么参与 →</a>
+<div style="position:relative;overflow:hidden;border-radius:24px;background:var(--soft);box-shadow:inset 0 0 0 1px var(--line);padding:{{ L.closePad }};display:flex;flex-direction:column;align-items:center;text-align:center;">
+<div style="position:absolute;inset:0;background-image:radial-gradient(var(--line2) 1px,transparent 1px);background-size:22px 22px;opacity:.6;-webkit-mask-image:radial-gradient(ellipse at center,#000 10%,transparent 70%);mask-image:radial-gradient(ellipse at center,#000 10%,transparent 70%);pointer-events:none;"></div>
+<h2 style="position:relative;margin:0;font-size:{{ L.h2Big }};line-height:1.1;font-weight:700;letter-spacing:-.03em;">适合你吗？</h2>
+<p style="position:relative;margin:20px 0 0;font-size:{{ L.lead }};line-height:1.75;color:var(--muted);max-width:620px;text-wrap:pretty;">这套员工和规矩来自一个人的项目经历，不一定适合你的团队和工作方式。最推荐的用法是 fork 一份，照你自己踩过的坑改成你的员工。用的时候卡住了、某条规矩不适合你、看板有 bug，都欢迎提 issue 和 PR。</p>
+<div style="position:relative;display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:32px;">
+<a href="https://github.com/abkk-labs/soloco" style="display:inline-flex;align-items:center;gap:8px;height:46px;padding:0 24px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:15px;font-weight:500;text-decoration:none;" style-hover="opacity:.86;color:var(--bg);">在 GitHub 上看</a>
+<a href="https://github.com/abkk-labs/soloco/blob/main/CONTRIBUTING.md" style="display:inline-flex;align-items:center;height:46px;padding:0 24px;border-radius:999px;background:var(--bg);color:var(--ink);font-size:15px;font-weight:500;text-decoration:none;box-shadow:inset 0 0 0 1px var(--line2);" style-hover="background:var(--soft);">怎么参与 →</a>
 </div>
-</div>
-<div style="grid-column:{{ L.instCol }};background:var(--term);color:#f5f5f7;border-radius:16px;padding:{{ L.instPad }};box-shadow:0 0 0 1px var(--termLine),0 24px 48px -24px rgba(0,0,0,.45);min-width:0;">
-<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;"><span style="display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;color:rgba(255,255,255,.75);"><span style="width:8px;height:8px;border-radius:2px;background:#ff9500;"></span>把这句话复制给 AI，它会带你装好</span>
-<button onClick="{{ c2.onClick }}" style="appearance:none;border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;min-width:92px;padding:0 14px;border-radius:999px;background:{{ c2.bg }};color:#1d1d1f;font:500 14px/1 inherit;flex:none;transition:background .15s;" style-hover="filter:brightness(.94);" style-focus="outline:2px solid #0a84ff;outline-offset:2px;"><span style="font-size:13px;">{{ c2.icon }}</span>{{ c2.label }}</button></div>
-<pre ref="{{ pre2 }}" tabindex="0" style="margin:0;font:400 {{ L.mono }}/1.8 ui-monospace,'SF Mono',Menlo,Consolas,monospace;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;text-wrap:pretty;color:#ffffff;background:{{ c2.preBg }};box-shadow:{{ c2.preRing }};border-radius:10px;padding:14px 16px;outline:none;">帮我安装 SoloCo：先把 https://github.com/abkk-labs/soloco 克隆到本机（默认放在 ~/soloco；没有 git 就先告诉我怎么装），再按仓库里的 安装说明.md 一步步做，每一步做之前先告诉我要做什么。</pre>
-<sc-if value="{{ c2.hasMsg }}" hint-placeholder-val="{{ false }}"><p role="status" style="margin:10px 0 0;font-size:13px;font-weight:500;color:{{ c2.msgFg }};">{{ c2.msg }}</p></sc-if>
-</div>
+<a href="#{{ uid }}-top" style="position:relative;margin-top:20px;font-size:13px;color:var(--muted);text-decoration:none;" style-hover="color:var(--ink);text-decoration:underline;">还没装？回到顶部复制安装那句话 ↑</a>
 </div>
 </section>
 
@@ -293,7 +287,7 @@ class Component extends DCLogic {
       cLineAng:M||Tb?'90deg':'180deg',cArrow:M||Tb?'↓':'→',
       aH:M?'40px':Tb?'60px':'76px',aCols:M||Tb?'minmax(0,1fr)':'minmax(0,1.25fr) auto minmax(0,1fr) auto minmax(0,.9fr)',aGap:M?'8px':'4px',aStagePad:M?'16px':'40px 32px',aLineW:M||Tb?'2px':'18px',aLineH:M||Tb?'16px':'2px',
       bAlign:M?'left':'center',bCols:M?'repeat(2,minmax(0,1fr))':Tb?'repeat(3,minmax(0,1fr))':'repeat(4,minmax(0,1fr))',bGap:M?'10px':'14px',bLeadSpan:M?'1 / -1':'span 2',bLeadRow:M?'auto':'span 2',bTileH:M?'96px':'140px',
-      heroCols:M||Tb?'minmax(0,1fr)':'minmax(0,1fr) 112px minmax(0,1fr)',heroGap:M?'28px':'28px 16px',instPad:M?'16px':'20px',mono:M?'13px':'14px',capTop:M?'20px':'28px',capAlign:M?'left':'center',
+      closePad:M?'48px 20px':Tb?'64px 40px':'88px 48px',heroCols:M||Tb?'minmax(0,1fr)':'minmax(0,1fr) 112px minmax(0,1fr)',heroGap:M?'28px':'28px 16px',instPad:M?'16px':'20px',mono:M?'13px':'14px',capTop:M?'20px':'28px',capAlign:M?'left':'center',
       secY:M?'72px':Tb?'96px':'120px',blockTop:M?'36px':'56px',blockTopS:M?'32px':'48px',
       flowDir:M?'column':'row',flowAlign:M?'stretch':'center',flowPad:M?'18px':'28px 24px',flowNodeAlign:M?'flex-start':'center',flowFlex:M?'none':'1 1 0',flowEdgeDir:M?'row':'column',flowEdgePad:M?'6px 0 6px 14px':'0 6px',
       whyCols:M?'32px minmax(0,1fr)':'56px minmax(0,1fr) minmax(0,1.2fr)',whyGap:M?'4px 10px':'24px',whyPad:M?'20px 0':'26px 0',whyPCol:M?'2':'auto',

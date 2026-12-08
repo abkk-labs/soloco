@@ -65,6 +65,8 @@ body {
   margin: 0; background: var(--bg); color: var(--ink);
   font: 400 var(--body)/1.7 var(--sans);
   -webkit-font-smoothing: antialiased;
+  /* 定稿 v2：中文断行规则。词内不断开、长串（网址、路径）必要时任意处断、标点避头尾按严格规则 */
+  word-break: keep-all; overflow-wrap: anywhere; line-break: strict;
 }
 a { color: inherit; }
 a:hover { color: inherit; }
@@ -121,6 +123,7 @@ code { font-family: var(--mono); }
   display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px;
   border-radius: 999px; font-size: 14px; font-weight: 500; text-decoration: none;
   color: var(--ink); box-shadow: inset 0 0 0 1px var(--line2);
+  white-space: nowrap; /* 窄屏下 keep-all + anywhere 会把“GitHub”折成两行，定稿也有此问题，这里修掉 */
 }
 .gh-pill:hover { background: var(--soft); }
 @media (max-width: 1023.98px) { .top-nav { display: none; } }
@@ -525,13 +528,28 @@ code { font-family: var(--mono); }
 .faq .ans code { font-size: .88em; background: var(--soft); padding: 2px 6px; border-radius: 5px; }
 @media (max-width: 699.98px) { .faq summary { font-size: 16px; } }
 
-/* 收尾 */
-.closing { display: grid; grid-template-columns: minmax(0,1fr) 112px minmax(0,1fr); gap: 28px 16px; align-items: center; }
-.closing h2 { margin: 0; }
-.closing .sec-lead { max-width: 540px; }
-.closing .cta-row { margin-top: 28px; }
-@media (max-width: 1023.98px) { .closing { grid-template-columns: minmax(0,1fr); } }
-@media (max-width: 699.98px) { .closing { gap: 28px; } }
+/* 收尾（定稿 v2：居中卡片，点阵从中心淡出） */
+.closing {
+  position: relative; overflow: hidden; border-radius: 24px; background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--line); padding: 88px 48px;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+}
+.closing-dots {
+  position: absolute; inset: 0; pointer-events: none; opacity: .6;
+  background-image: radial-gradient(var(--line2) 1px, transparent 1px); background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse at center, #000 10%, transparent 70%);
+  mask-image: radial-gradient(ellipse at center, #000 10%, transparent 70%);
+}
+.closing h2 { position: relative; margin: 0; }
+.closing-lead { position: relative; margin: 20px 0 0; color: var(--muted); max-width: 620px; }
+.closing-cta { position: relative; display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 32px; }
+.closing-cta .btn-dark, .closing-cta .btn-line { height: 46px; padding: 0 24px; }
+.closing-cta .btn-line { background: var(--bg); }
+.closing-cta .btn-line:hover { background: var(--soft); }
+.back-top { position: relative; margin-top: 20px; font-size: 13px; color: var(--muted); text-decoration: none; }
+.back-top:hover { color: var(--ink); text-decoration: underline; }
+@media (max-width: 1023.98px) { .closing { padding: 64px 40px; } }
+@media (max-width: 699.98px) { .closing { padding: 48px 20px; } }
 
 /* 页脚 */
 .site-footer { border-top: 1px solid var(--line); background: var(--bg2); }
