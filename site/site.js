@@ -3,36 +3,33 @@
   'use strict';
 
   // ---------- 深浅切换 ----------
-  // 没选过：不设 data-theme，跟随系统（系统切换时页面跟着变）。
+  // 没选过：浅色（不看系统设置）。点一下切到深色。
   // 选过：data-theme 写死，并存进 localStorage 的 soloco-theme（只存这一项）。
+  // 地址栏颜色（theme-color）跟着页面实际主题改。
   var KEY = 'soloco-theme';
+  var COLORS = { light: '#ffffff', dark: '#111113' };
   var root = document.documentElement;
-  var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   var btn = document.getElementById('theme-btn');
+  var meta = document.getElementById('theme-color');
 
   function current() {
-    var t = root.getAttribute('data-theme');
-    if (t === 'light' || t === 'dark') return t;
-    return mq && mq.matches ? 'dark' : 'light';
+    return root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
   }
-  function syncButton() {
-    var label = current() === 'dark' ? '切换到浅色' : '切换到深色';
+  function sync() {
+    var t = current();
+    var label = t === 'dark' ? '切换到浅色' : '切换到深色';
     btn.setAttribute('aria-label', label);
     btn.setAttribute('title', label);
+    if (meta) meta.setAttribute('content', COLORS[t]);
   }
   if (btn) {
     btn.addEventListener('click', function () {
       var next = current() === 'dark' ? 'light' : 'dark';
       root.setAttribute('data-theme', next);
       try { localStorage.setItem(KEY, next); } catch (e) {}
-      syncButton();
+      sync();
     });
-    if (mq) {
-      var onChange = function () { syncButton(); };
-      if (mq.addEventListener) mq.addEventListener('change', onChange);
-      else if (mq.addListener) mq.addListener(onChange);
-    }
-    syncButton();
+    sync();
   }
 
   // ---------- 复制安装指令（只在首屏一处） ----------

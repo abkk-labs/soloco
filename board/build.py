@@ -49,7 +49,7 @@ TIERS = ["小", "中", "大"]
 REQUIRED = ["项目", "任务", "档位", "当前环节", "状态", "返工次数", "等你决定", "更新时间"]
 TIME_FORMAT = "%Y-%m-%d %H:%M"
 STORAGE_KEY = "soloco-board"
-THEME_KEY = "soloco-board-theme"  # 只存手动选的主题：light / dark；没有就跟随系统（B26）
+THEME_KEY = "soloco-board-theme"  # 只存手动选的主题：light / dark；没有就是浅色，不跟随系统（B26，B27 改默认浅色）
 
 
 @dataclass
@@ -1010,10 +1010,9 @@ def theme_vars(theme: dict[str, str], scheme: str) -> str:
     return f"color-scheme:{scheme};" + "".join(f"--{k}:{v};" for k, v in theme.items())
 
 
-# 默认跟随系统；<html data-theme="light|dark"> 是手动选择，压过系统设置。
+# 默认浅色，不看系统设置；只有 <html data-theme="dark">（手动选了深色）才用深色（B27）。
 THEME_CSS = (
     ":root{" + theme_vars(THEME_LIGHT, "light") + "}"
-    '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){' + theme_vars(THEME_DARK, "dark") + "}}"
     ':root[data-theme="dark"]{' + theme_vars(THEME_DARK, "dark") + "}"
 )
 
@@ -1043,9 +1042,7 @@ function save(){try{localStorage.setItem(K,JSON.stringify({view:b.getAttribute('
 document.addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('button');if(!t||t.disabled)return;
 var set=t.getAttribute('data-set');if(set){b.setAttribute('data-'+set,t.getAttribute('data-k'));save();return;}
 if(t.getAttribute('data-act')==='more'){var f=t.closest('.fold');if(f)f.classList.toggle('ex');}
-if(t.getAttribute('data-act')==='theme'){var r=document.documentElement,cur=r.getAttribute('data-theme');
-if(cur!=='light'&&cur!=='dark')cur=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
-var nx=cur==='dark'?'light':'dark';r.setAttribute('data-theme',nx);try{localStorage.setItem('__TK__',nx);}catch(e){}}});
+if(t.getAttribute('data-act')==='theme'){var r=document.documentElement,nx=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',nx);try{localStorage.setItem('__TK__',nx);}catch(e){}}});
 function jump(id,focus){if(!id||id==='top'){window.scrollTo(0,0);return;}var el=document.getElementById(id);if(!el)return;el.scrollIntoView();
 if(focus){if(!el.hasAttribute('tabindex'))el.setAttribute('tabindex','-1');try{el.focus({preventScroll:true});}catch(e){}}}
 function hid(h){try{return decodeURIComponent(h);}catch(e){return h;}}

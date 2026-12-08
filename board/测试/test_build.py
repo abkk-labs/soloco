@@ -511,7 +511,7 @@ class ThemeTest(Base):
         out = self.render([self.card("a")])
         style = out.split("<style>", 1)[1].split("</style>", 1)[0]
         self.assertIn(":root{color-scheme:light;--bg:#f5f5f7;--fg:#1d1d1f;", style)
-        self.assertIn('@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1c1c1e;--fg:#f5f5f7;', style)
+        self.assertNotIn("prefers-color-scheme", out)  # 默认浅色，不跟随系统（B27）
         self.assertIn(':root[data-theme="dark"]{color-scheme:dark;--bg:#1c1c1e;', style)
         self.assertEqual(set(build.THEME_LIGHT), set(build.THEME_DARK))
 
@@ -556,21 +556,36 @@ class ThemeTest(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
-    def test_follow_system_then_toggle(self):
+    def test_default_light_then_toggle(self):
+        # 没选过：不管系统深浅都是浅色，第一次点击切到深色（B27）
+        for dark in (True, False):
+            out = self.run_theme({}, dark=dark)
+            self.assertIsNone(out["afterHead"])  # 不写属性，CSS 默认就是浅色
+            self.assertEqual((out["click1"], out["saved1"]), ("dark", "dark"))
+            self.assertEqual((out["click2"], out["saved2"]), ("light", "light"))
+            self.assertEqual(out["keys"], ["soloco-board-theme"])  # 只写主题这一个 key
+
+    def test_dark_system_unset_is_not_dark(self):
+        # 深色系统 + 没选过 → 不是深色：head 脚本不设 dark，CSS 里也没有按系统切深色的规则
         out = self.run_theme({}, dark=True)
-        self.assertIsNone(out["afterHead"])  # 没选过：不写属性，交给 prefers-color-scheme
-        self.assertEqual((out["click1"], out["saved1"]), ("light", "light"))  # 系统深色 → 点一下变浅色
-        self.assertEqual((out["click2"], out["saved2"]), ("dark", "dark"))
-        self.assertEqual(out["keys"], ["soloco-board-theme"])  # 只写主题这一个 key
-        out = self.run_theme({}, dark=False)
-        self.assertEqual(out["click1"], "dark")
+        self.assertNotEqual(out["afterHead"], "dark")
+        page = self.render([self.card("a")])
+        self.assertNotIn("prefers-color-scheme", page)
+        self.assertNotIn("matchMedia", page)
+        style = page.split("<style>", 1)[1].split("</style>", 1)[0]
+        self.assertEqual(style.count("color-scheme:dark"), 1)
+        self.assertIn(':root[data-theme="dark"]{color-scheme:dark;', style)
 
     def test_saved_choice_restored(self):
         out = self.run_theme({"soloco-board-theme": "dark"}, dark=False)
         self.assertEqual(out["afterHead"], "dark")
         self.assertEqual(out["click1"], "light")
-        out = self.run_theme({"soloco-board-theme": "<bad>"}, dark=False)
-        self.assertIsNone(out["afterHead"])  # 无效值忽略
+        out = self.run_theme({"soloco-board-theme": "<bad>"}, dark=True)
+        self.assertIsNone(out["afterHead"])  # 无效值忽略，按没选过：浅色
+        self.assertEqual(out["click1"], "dark")
+        out = self.run_theme({"soloco-board-theme": "light"}, dark=True)
+        self.assertEqual(out["afterHead"], "light")  # 选过浅色：深色系统下也是浅色
+        self.assertEqual(out["click1"], "dark")
 
     def test_text_contrast(self):
         # 正文和状态文字在两套主题里都 ≥ 4.5:1；占位灰（fg4）、蓝色按钮字照设计稿，不在此列（见开发说明）
