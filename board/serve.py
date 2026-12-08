@@ -88,7 +88,7 @@ PANEL_CSS = """
 PANEL_SCRIPT = r"""(function(){
 var CARDS=__CARDS__,PI=__PI__,DK='soloco-board-detail',SK='__SK__';
 var MONO="ui-monospace,'SF Mono',Menlo,monospace";
-var RI={'项目负责人':'项','产品经理':'产','设计师':'设','架构师':'架','工程师':'工','测试':'测','运维':'运'};
+var RI=__RI__;
 var ICON={'待开始':['#8e8e93','0%','dashed'],'进行中':['var(--blue)','50%','solid'],'等你决定':['var(--orange)','100%','solid'],'返工中':['var(--red)','25%','solid'],'已完成':['var(--green)','100%','solid']};
 var SZN={'小':1,'中':2,'大':3};
 var TB='appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font:inherit;font-size:12px;font-weight:500;color:var(--blue);cursor:pointer;';
@@ -443,7 +443,8 @@ def render_page(config_path: Path, now: datetime | None = None) -> str:
         rel = os.path.relpath(c.path, root) if root else c.path.name
         known[str(c.path)] = [*card_title(c), rel]
     panel = (PANEL_SCRIPT.replace("__CARDS__", _json_for_script(known))
-             .replace("__PI__", _json_for_script(initials)).replace("__SK__", SCROLL_KEY))
+             .replace("__PI__", _json_for_script(initials)).replace("__SK__", SCROLL_KEY)
+             .replace("__RI__", _json_for_script(build.ROLE_INITIAL)))  # 岗位头像首字，唯一来源在 build.py（B34）
     script = LIVE_SCRIPT.replace("__FP__", fp).replace("__SK__", SCROLL_KEY).replace("__MS__", str(POLL_MS))
     return build.render(good, bad, config, now, missing, link=card_link,
                         stamp=f"更新于 {now.strftime('%H:%M')} · 只读 · 自动刷新",

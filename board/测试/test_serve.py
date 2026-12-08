@@ -347,7 +347,21 @@ class DetailTest(ServeBase):
             self.assertEqual(d["kind"], "ok")
             self.assertEqual(d["fields"]["当前环节"], "项目负责人")
             self.assertEqual((d["fieldErr"], d["errors"]), ({}, []))
-        self.assertIn("var RI={'项目负责人':'项',", serve.PANEL_SCRIPT)
+        page = self.get("/")[2].decode("utf-8")
+        self.assertIn('var RI={"\\u9879\\u76ee\\u8d1f\\u8d23\\u4eba": "\\u9879",', page)  # {"项目负责人": "项", …}
+
+    def test_ops_role_card(self):
+        # B34：运营岗位的卡能打开详情面板；头像首字表由 build.ROLE_INITIAL 注入，含运营岗位
+        d = self.detail(self.write_card("2026-12-03-A05-审", 任务="审", 当前环节="审核", 返工次数="2"))
+        self.assertEqual(d["kind"], "ok")
+        self.assertEqual(d["fields"]["当前环节"], "审核")
+        self.assertEqual((d["fieldErr"], d["errors"]), ({}, []))
+        self.assertEqual(d["stuck"], "已返工 2 次")
+        page = self.get("/")[2].decode("utf-8")
+        ri = json.loads(re.search(r"var RI=(\{[^}]*\});", page).group(1))
+        self.assertEqual(ri, build.ROLE_INITIAL)
+        self.assertEqual(ri["审核"], "审")
+        self.assertNotIn("__RI__", page)
 
     def test_sibling_files_names_and_mtime_only(self):
         folder = self.proj / "2026-12-01-A01-甲"

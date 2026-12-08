@@ -41,7 +41,17 @@ OUTPUT_PATH = BOARD_DIR / "看板.html"
 CARD_NAME = "状态.md"
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".next", ".turbo"}
 
-STAGES = ["项目负责人", "产品经理", "设计师", "架构师", "工程师", "测试", "运维"]
+# 岗位名的唯一来源：按板块列出（岗位名, 头像首字）。项目负责人两个板块共用，单独列在最前（B34）。
+# STAGES（校验用的全部岗位）、ROLE_INITIAL（头像首字）、SECTORS（看板分组）都由这里派生，别处不再写岗位名。
+LEAD_ROLE = ("项目负责人", "项")
+SECTOR_ROLES = (
+    ("开发", (("产品经理", "产"), ("设计师", "设"), ("架构师", "架"), ("工程师", "工"), ("测试", "测"), ("运维", "运"))),
+    ("运营", (("用户运营", "用"), ("内容运营", "内"), ("活动运营", "活"), ("数据运营", "数"), ("审核", "审"))),
+)
+LEAD = LEAD_ROLE[0]
+SECTORS = [(name, [r for r, _ in roles]) for name, roles in SECTOR_ROLES]  # [(板块名, [岗位名…])]，不含项目负责人
+STAGES = [LEAD] + [r for _, roles in SECTORS for r in roles]
+ROLE_INITIAL = dict([LEAD_ROLE] + [pair for _, roles in SECTOR_ROLES for pair in roles])
 # 改名前的旧岗位名 → 现名。旧卡照常识别、按现名显示和归列，不算格式有误（B16）
 LEGACY_STAGES = {"总负责人": "项目负责人"}
 STATUSES = ["待开始", "进行中", "等你决定", "返工中", "已完成"]
@@ -246,7 +256,6 @@ def project_initials(names: list[str]) -> dict[str, str]:
 
 # ---------------------------------------------------------------- 视图模型
 
-ROLE_INITIAL = {"项目负责人": "项", "产品经理": "产", "设计师": "设", "架构师": "架", "工程师": "工", "测试": "测", "运维": "运"}
 TIER_SIZE = {"小": 1, "中": 2, "大": 3}
 STATUS_ICON = {
     "待开始": ("#8e8e93", "0%", "dashed"),
@@ -472,11 +481,26 @@ class Column:
     max_n: int
 
 
-def build_columns(tasks: list[Task], ids: dict[str, str]) -> list[Column]:
+Groups = list[tuple[str, list[str]]]  # [(板块名, [岗位名…])]，第一组开头是项目负责人
+
+
+def board_groups(tasks: list[Task]) -> Groups:
+    """“按环节”要显示的分组（B34）：只显示有卡的板块，项目负责人放在第一组开头、不重复。
+
+    板块“有卡” = 有任何一张卡（含已完成）的当前环节属于这个板块；已完成卡写“完成”等非岗位名不算，
+    只在项目负责人手上的卡也不算。一个板块都没有卡时按只有开发处理，和 B34 之前的页面逐字节一致。
+    """
+    roles = {t.r for t in tasks}
+    used = [(name, rs) for name, rs in SECTORS if roles & set(rs)] or [SECTORS[0]]
+    return [(name, ([LEAD] if i == 0 else []) + rs) for i, (name, rs) in enumerate(used)]
+
+
+def build_columns(tasks: list[Task], ids: dict[str, str], roles: list[str] | None = None) -> list[Column]:
+    """roles = 要显示的列（按顺序）；不给时是项目负责人 + 开发板块，和 B34 之前一样。"""
     per = []
-    for role in STAGES:
+    for role in roles or [LEAD] + SECTORS[0][1]:
         own = [t for t in tasks if t.r == role and not t.is_wait]
-        waits = [t for t in tasks if t.is_wait] if role == "项目负责人" else []
+        waits = [t for t in tasks if t.is_wait] if role == LEAD else []
         per.append((role, own, waits, len(own) + len(waits)))
     max_n = max([0] + [p[3] for p in per])
     cols = []
@@ -527,8 +551,31 @@ def more_button(n: int, style: str, cls: str = "") -> str:
     )
 
 
-def cols_board(cols: list[Column], min_h: str) -> str:
-    out = ['<div class="only-l" style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:start;">']
+def group_title(name: str) -> str:
+    return f'<div style="font-size:12px;font-weight:600;color:var(--fg2);padding:0 4px;">{esc(name)}</div>'
+
+
+def split_groups(cols: list[Column], groups: Groups) -> list[tuple[str, list[Column]]]:
+    out, i = [], 0
+    for name, roles in groups:
+        out.append((name, cols[i:i + len(roles)]))
+        i += len(roles)
+    return out
+
+
+def cols_board(parts: list[tuple[str, list[Column]]], min_h: str) -> str:
+    """宽屏：每组一行网格。只有一组时不加小标题，结构和 B34 之前一样。"""
+    if len(parts) == 1:
+        return cols_grid(parts[0][1], min_h, ' class="only-l"')
+    out = ['<div class="only-l" style="display:flex;flex-direction:column;gap:12px;">']
+    for name, cols in parts:
+        out.append(f'<div data-sector="{esc(name)}" style="display:flex;flex-direction:column;gap:6px;">{group_title(name)}{cols_grid(cols, min_h)}</div>')
+    out.append("</div>")
+    return "".join(out)
+
+
+def cols_grid(cols: list[Column], min_h: str, cls: str = "") -> str:
+    out = [f'<div{cls} style="display:grid;grid-template-columns:repeat({len(cols)},minmax(0,1fr));gap:8px;align-items:start;">']
     for c in cols:
         h = col_head_parts(c)
         badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:var(--inv-fg);background:var(--inv-bg);border-radius:8px;padding:0 6px;white-space:nowrap;">最多</span>' if c.is_max else ""
@@ -558,48 +605,59 @@ def cols_board(cols: list[Column], min_h: str) -> str:
     return "".join(out)
 
 
-def lanes_board(cols: list[Column]) -> str:
+def lanes_board(parts: list[tuple[str, list[Column]]]) -> str:
+    """中窄屏：竖排泳道。多组时每组前加小标题（同一列竖排，不挤）；只有一组时结构和 B34 之前一样。"""
     out = ['<div class="only-ml" style="display:flex;flex-direction:column;gap:6px;">']
     btn = "align-self:flex-start;appearance:none;border:0;background:transparent;border-radius:6px;padding:4px 6px;font:inherit;font-size:12px;font-weight:500;color:var(--blue);cursor:pointer;"
-    for c in cols:
-        h = col_head_parts(c)
-        badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:var(--inv-fg);background:var(--inv-bg);border-radius:8px;padding:0 6px;">最多</span>' if c.is_max else ""
-        out.append(
-            '<div class="fold r-lane" style="display:grid;gap:10px 12px;background:var(--lane);border-radius:10px;padding:10px;align-items:start;">'
-            '<div style="display:flex;flex-direction:column;gap:6px;padding:2px 2px 0;">'
-            f'<div style="display:flex;align-items:center;gap:6px;">{h["avatar"]}<span style="font-weight:600;color:{h["name_fg"]};">{esc(c.role)}</span>{h["num"]}{badge}</div>'
-            f'<div style="height:3px;border-radius:2px;background:var(--track);display:flex;overflow:hidden;max-width:200px;">{h["bar"]}</div>{h["note"]}</div>'
-            '<div style="display:flex;flex-direction:column;gap:8px;min-width:0;">'
-        )
-        if c.refs:
-            out.append('<div style="display:flex;flex-wrap:wrap;gap:6px;">')
-            for r in c.refs:
-                out.append(
-                    f'<a class="hv-ref" href="#{esc(r["anchor"])}" title="{esc(r["n"])}（{esc(r["tag"])}，见上方）" style="display:flex;align-items:center;gap:6px;max-width:260px;padding:3px 8px;border:1px dashed var(--mute);border-radius:6px;font-size:12px;color:var(--fg2);text-decoration:none;">'
-                    f'<span style="width:6px;height:6px;border-radius:50%;flex:none;background:{r["dot"]};"></span>'
-                    f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(r["n"])}</span>'
-                    f'<span style="flex:none;font-size:11px;color:{r["tc"]};">{esc(r["side"])}</span></a>'
-                )
-            out.append("</div>")
-        if c.reg:
-            out.append('<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;">')
-            for i, t in enumerate(c.reg):
-                cls = " ".join(x for x in ("f6" if i >= 6 else "", "f8" if i >= 8 else "") if x)
-                out.append(board_card(t, cls))
-            out.append("</div>")
-        if c.count == 0:
-            out.append('<div style="font-size:12px;color:var(--fg4);padding-top:2px;">无</div>')
-        if len(c.reg) > 6:
-            out.append(more_button(len(c.reg) - 6, btn, "only-s"))
-        if len(c.reg) > 8:
-            out.append(more_button(len(c.reg) - 8, btn, "only-m"))
-        out.append("</div></div>")
+    multi = len(parts) > 1
+    for gi, (name, cols) in enumerate(parts):
+        if multi:
+            out.append(f'<div data-sector="{esc(name)}" style="padding-top:{"0" if gi == 0 else "6px"};">{group_title(name)}</div>')
+        out.extend(lane(c, btn) for c in cols)
     out.append("</div>")
     return "".join(out)
 
 
-def one_board(tasks: list[Task], ids: dict[str, str], min_h: str, title: str = "", pi: str = "", sub: str = "", first: bool = True) -> str:
-    cols = build_columns(tasks, ids)
+def lane(c: Column, btn: str) -> str:
+    out = []
+    h = col_head_parts(c)
+    badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:var(--inv-fg);background:var(--inv-bg);border-radius:8px;padding:0 6px;">最多</span>' if c.is_max else ""
+    out.append(
+        '<div class="fold r-lane" style="display:grid;gap:10px 12px;background:var(--lane);border-radius:10px;padding:10px;align-items:start;">'
+        '<div style="display:flex;flex-direction:column;gap:6px;padding:2px 2px 0;">'
+        f'<div style="display:flex;align-items:center;gap:6px;">{h["avatar"]}<span style="font-weight:600;color:{h["name_fg"]};">{esc(c.role)}</span>{h["num"]}{badge}</div>'
+        f'<div style="height:3px;border-radius:2px;background:var(--track);display:flex;overflow:hidden;max-width:200px;">{h["bar"]}</div>{h["note"]}</div>'
+        '<div style="display:flex;flex-direction:column;gap:8px;min-width:0;">'
+    )
+    if c.refs:
+        out.append('<div style="display:flex;flex-wrap:wrap;gap:6px;">')
+        for r in c.refs:
+            out.append(
+                f'<a class="hv-ref" href="#{esc(r["anchor"])}" title="{esc(r["n"])}（{esc(r["tag"])}，见上方）" style="display:flex;align-items:center;gap:6px;max-width:260px;padding:3px 8px;border:1px dashed var(--mute);border-radius:6px;font-size:12px;color:var(--fg2);text-decoration:none;">'
+                f'<span style="width:6px;height:6px;border-radius:50%;flex:none;background:{r["dot"]};"></span>'
+                f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(r["n"])}</span>'
+                f'<span style="flex:none;font-size:11px;color:{r["tc"]};">{esc(r["side"])}</span></a>'
+            )
+        out.append("</div>")
+    if c.reg:
+        out.append('<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;">')
+        for i, t in enumerate(c.reg):
+            cls = " ".join(x for x in ("f6" if i >= 6 else "", "f8" if i >= 8 else "") if x)
+            out.append(board_card(t, cls))
+        out.append("</div>")
+    if c.count == 0:
+        out.append('<div style="font-size:12px;color:var(--fg4);padding-top:2px;">无</div>')
+    if len(c.reg) > 6:
+        out.append(more_button(len(c.reg) - 6, btn, "only-s"))
+    if len(c.reg) > 8:
+        out.append(more_button(len(c.reg) - 8, btn, "only-m"))
+    out.append("</div></div>")
+    return "".join(out)
+
+
+def one_board(tasks: list[Task], ids: dict[str, str], min_h: str, groups: Groups, title: str = "", pi: str = "", sub: str = "", first: bool = True) -> str:
+    # “最多”按所有显示的列一起比
+    parts = split_groups(build_columns(tasks, ids, [r for _, rs in groups for r in rs]), groups)
     head = ""
     if title:
         head = (
@@ -608,7 +666,7 @@ def one_board(tasks: list[Task], ids: dict[str, str], min_h: str, title: str = "
             f'<span title="{esc(title)}" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:480px;">{esc(title)}</span>'
             f'<span style="font-size:12px;color:var(--fg3);">{esc(sub)}</span></div>'
         )
-    return f'<div style="display:flex;flex-direction:column;gap:10px;">{head}{cols_board(cols, min_h)}{lanes_board(cols)}</div>'
+    return f'<div style="display:flex;flex-direction:column;gap:10px;">{head}{cols_board(parts, min_h)}{lanes_board(parts)}</div>'
 
 
 def stat_cell(label: str, n: int, href: str, kind: str) -> str:
@@ -643,7 +701,8 @@ class Missing:
 
 
 def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: list[str], initials: dict[str, str],
-                   problems: list[Problem], missing: list[Missing], config_names: list[str], now: datetime) -> tuple[str, str]:
+                   problems: list[Problem], missing: list[Missing], config_names: list[str], now: datetime,
+                   groups: Groups) -> tuple[str, str]:
     """渲染一个项目筛选值（sel=None 表示全部）下的整页内容；返回 (main HTML, 筛选栏里的问题链接)。"""
     ids = {k: f"{key}-{k}" for k in ("wait", "stuck", "done", "err")}
     tasks = all_tasks if sel is None else [t for t in all_tasks if t.p == sel]
@@ -714,9 +773,9 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
             f'<span style="flex:1;"></span>{legend}</div>'
         )
         if not open_:
-            out.append('<div style="background:var(--lane);border-radius:10px;padding:14px;color:var(--fg3);">当前没有未完成的任务，7 位员工手上都是空的。</div>')
+            out.append(f'<div style="background:var(--lane);border-radius:10px;padding:14px;color:var(--fg3);">当前没有未完成的任务，{sum(len(rs) for _, rs in groups)} 位员工手上都是空的。</div>')
         else:
-            out.append(f'<div class="v-mixed" style="display:contents;">{one_board(open_, ids, "120px")}</div>')
+            out.append(f'<div class="v-mixed" style="display:contents;">{one_board(open_, ids, "120px", groups)}</div>')
             boards = []
             names = [p for p in projects if (sel is None or p == sel) and any(t.p == p for t in open_)]
             for i, name in enumerate(names):
@@ -724,7 +783,7 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
                 w = sum(t.is_wait for t in lst)
                 s = sum(t.stuck and not t.is_wait for t in lst)
                 sub = f"未完成 {len(lst)}" + (f" · 等你决定 {w}" if w else "") + (f" · 卡住 {s}" if s else "")
-                boards.append(one_board(lst, ids, "64px", name, initials.get(name, initial(name)), sub, i == 0))
+                boards.append(one_board(lst, ids, "64px", groups, name, initials.get(name, initial(name)), sub, i == 0))
             out.append(f'<div class="v-project" style="display:contents;">{"".join(boards)}</div>')
         out.append("</section>")
 
@@ -855,6 +914,7 @@ def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, miss
     projects = project_list(config, cards, {m.name for m in missing})
     initials = project_initials(projects)
     tasks = [make_task(c, now, stale_days, initials, link) for c in cards]
+    groups = board_groups(tasks)  # 按所有项目的卡定一次，筛选项目时分组不变
     problems = []
     for c in bad:
         owner = c.fields.get("项目") or ""
@@ -867,7 +927,7 @@ def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, miss
         keys[name] = f"p{i}"
     mains, links = [], []
     for name, key in keys.items():
-        main, link = render_variant(key, None if key == "p0" else name, tasks, projects, initials, problems, missing, config_names, now)
+        main, link = render_variant(key, None if key == "p0" else name, tasks, projects, initials, problems, missing, config_names, now, groups)
         mains.append(main)
         links.append(link)
 

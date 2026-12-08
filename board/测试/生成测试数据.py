@@ -3,11 +3,12 @@
 
     python3 board/测试/生成测试数据.py
 
-生成到 board/测试/数据/<normal|empty|done|crowded>/，每套带一个 config.json：
+生成到 board/测试/数据/<normal|empty|done|crowded|mixed>/，每套带一个 config.json：
     python3 board/build.py --config board/测试/数据/normal/config.json --now "2026-12-07 21:23"
 
 任务文件夹名用“序号-任务名”，让读取顺序和 demo 的数据顺序一致（看板按文件夹名决定同分时的先后）；
 格式有误的状态卡沿用 demo 里的路径，因为“格式有误”区会显示路径后 3 段。
+mixed 不来自 demo：开发卡和运营卡混在一起，看板“按环节”分“开发”“运营”两组（B34）。
 """
 
 from __future__ import annotations
@@ -78,6 +79,21 @@ def data(sc: str):
                            f"2026-12-0{7 - (k % 6)} {pad(10 + k % 9)}:{pad(k * 11 % 60)}"))
         errors = [(pj[k % 4], f"2026-12-0{1 + k % 7}-{'MBSD'[k % 4]}{pad(k + 20)}-{NAMES[(k * 3) % len(NAMES)]}", k % 8) for k in range(12)]
         return pj, tasks, errors, [("官网", "官网")]
+    if sc == "mixed":
+        tasks = [
+            T("Summit", "首页消息流", "中", "工程师", "进行中", 0, "", "2026-12-07 10:00"),
+            T("Summit", "夜间模式", "小", "设计师", "返工中", 2, "", "2026-12-07 15:30"),
+            T("Summit", "数据源接入规范", "中", "项目负责人", "等你决定", 0, "是否先只接 MySQL，Hive 放到下个迭代", "2026-12-07 09:45"),
+            T("Marble", "新人引导私信", "小", "用户运营", "进行中", 0, "", "2026-12-07 11:20"),
+            T("Marble", "周末长文选题", "中", "内容运营", "等你决定", 0, "两个选题选哪个", "2026-12-07 16:05"),
+            T("Marble", "年末抽奖活动", "大", "活动运营", "返工中", 2, "", "2026-12-06 18:00"),
+            T("Marble", "渠道转化周报", "小", "数据运营", "待开始", 0, "", "2026-12-02 09:00"),
+            T("Marble", "评论区巡查", "小", "审核", "进行中", 1, "", "2026-12-07 20:10"),
+            T("Marble", "活动规则校对", "小", "审核", "进行中", 0, "", "2026-12-07 13:40"),
+            T("Marble", "社群欢迎语", "小", "用户运营", "已完成", 0, "", "2026-12-06 17:00"),
+            T("Summit", "埋点规范", "小", "运维", "已完成", 0, "", "2026-12-05 19:30"),
+        ]
+        return ["Summit", "Marble"], tasks, [("Marble", "2026-12-06-O09-错写岗位", 5)], []
     tasks = [
         T("Meadow", "首页消息流", "大", "产品经理", "待开始", 0, "", "2026-12-07 10:00"),
         T("Meadow", "订阅推送改版", "中", "设计师", "等你决定", 0, "设计稿定稿，选 A 还是 B", "2026-12-07 16:20"),
@@ -123,7 +139,7 @@ def error_text(project: str, kind: int) -> str:
 def main() -> None:
     if OUT.exists():
         shutil.rmtree(OUT)
-    for sc in ["normal", "empty", "done", "crowded"]:
+    for sc in ["normal", "empty", "done", "crowded", "mixed"]:
         root = OUT / sc
         projects, tasks, errors, missing = data(sc)
         for p in projects:

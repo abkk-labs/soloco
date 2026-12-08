@@ -1,0 +1,13 @@
+{
+  "stale_days": 3,
+  "projects": [
+    {
+      "name": "Summit",
+      "path": "Summit"
+    },
+    {
+      "name": "Marble",
+      "path": "Marble"
+    }
+  ]
+}

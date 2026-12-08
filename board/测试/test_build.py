@@ -66,7 +66,7 @@ class ValidationTest(Base):
         self.assertEqual(self.card("c", 更新时间="12月6日").errors, ["更新时间 格式不对：「12月6日」，应为 YYYY-MM-DD HH:MM"])
         self.assertEqual(self.card("d", 状态="暂停").errors, ["状态 取值「暂停」不在可选范围内"])
         self.assertEqual(self.card("e", 返工次数="两次").errors, ["返工次数 不是整数：「两次」"])
-        self.assertEqual(self.card("f", 当前环节="前端").errors, ["当前环节「前端」不是 7 个岗位之一"])
+        self.assertEqual(self.card("f", 当前环节="前端").errors, ["当前环节「前端」不是 12 个岗位之一"])
         self.assertEqual(self.card("g", 项目=None, 任务=None).errors, ["缺少字段：项目、任务"])
         empty = self.root / "h" / "状态.md"
         empty.parent.mkdir()
@@ -190,12 +190,12 @@ class DoneStageTest(Base):
 
     def test_open_with_done_stage_still_errors(self):
         c = self.card("b", 当前环节="完成")
-        self.assertEqual(c.errors, ["当前环节「完成」不是 7 个岗位之一"])
+        self.assertEqual(c.errors, ["当前环节「完成」不是 12 个岗位之一"])
         self.assertEqual(c.field_errors, {"当前环节": "不是岗位之一"})
 
     def test_bad_status_does_not_release_stage(self):
         c = self.card("c", 状态="完成了", 当前环节="完成")
-        self.assertEqual(c.errors, ["当前环节「完成」不是 7 个岗位之一", "状态 取值「完成了」不在可选范围内"])
+        self.assertEqual(c.errors, ["当前环节「完成」不是 12 个岗位之一", "状态 取值「完成了」不在可选范围内"])
         self.assertEqual(c.field_errors, {"当前环节": "不是岗位之一", "状态": "不在可选范围"})
 
     def test_done_card_listed_not_in_columns(self):
@@ -207,6 +207,112 @@ class DoneStageTest(Base):
         done = out.split('-done"', 1)[1]
         self.assertIn("做完了", done)
         self.assertEqual([c for c in cards if c.errors], [])
+
+
+class SectorTest(Base):
+    """B34：运营板块的 5 个岗位；“按环节”按板块分组，只显示有卡的板块。"""
+
+    OPS = ["用户运营", "内容运营", "活动运营", "数据运营", "审核"]
+
+    def board(self, out: str) -> str:
+        """“全部 + 混排”的“按环节”区。"""
+        main = out.split('data-p="p0"', 1)[1].split("</main>", 1)[0]
+        return main.split('<div class="v-mixed" style="display:contents;">', 1)[1].split('<div class="v-project"', 1)[0]
+
+    def heads(self, html: str) -> list[str]:
+        """列头 / 泳道头里的岗位名（头像后紧跟的名字）。"""
+        return re.findall(r'flex:none;">.</span><span style="font-weight:600;color:var\(--fg[0-9]?\);[^"]*">([^<]+)</span>', html)
+
+    def test_stage_list_single_source(self):
+        self.assertEqual(build.STAGES, ["项目负责人", "产品经理", "设计师", "架构师", "工程师", "测试", "运维"] + self.OPS)
+        self.assertEqual([r for _, rs in build.SECTORS for r in rs], build.STAGES[1:])
+        self.assertEqual(list(build.ROLE_INITIAL), build.STAGES)
+        self.assertEqual([build.ROLE_INITIAL[r] for r in self.OPS], ["用", "内", "活", "数", "审"])
+
+    def test_ops_roles_pass_validation(self):
+        for i, role in enumerate(self.OPS):
+            self.assertEqual(self.card(f"o{i}", 当前环节=role).errors, [], role)
+
+    def test_other_names_still_rejected(self):
+        for i, role in enumerate(["运营", "前端", "审核员", "用户"]):
+            self.assertEqual(self.card(f"x{i}", 当前环节=role).errors, [f"当前环节「{role}」不是 12 个岗位之一"], role)
+
+    def test_dev_only_unchanged_structure(self):
+        out = self.render([self.card("a"), self.card("b", 当前环节="项目负责人", 状态="等你决定", 等你决定="选")])
+        self.assertNotIn("data-sector", out)
+        board = self.board(out)
+        self.assertEqual(board.count("grid-template-columns:repeat(7,minmax(0,1fr))"), 1)
+        self.assertNotIn("repeat(5,", board)
+        heads = self.heads(board)
+        self.assertEqual(heads, build.STAGES[:7] * 2)  # 宽屏网格 + 窄屏泳道
+        for role in self.OPS:
+            self.assertNotIn(role, out)
+
+    def test_no_open_cards_message_counts_shown_roles(self):
+        out = self.render([self.card("a", 状态="已完成")])
+        self.assertIn("7 位员工手上都是空的", out)
+        out = self.render([self.card("a", 状态="已完成", 当前环节="审核")])
+        self.assertIn("6 位员工手上都是空的", out)
+
+    def test_both_sectors_two_groups(self):
+        out = self.render([
+            self.card("a"),
+            self.card("b", 当前环节="审核", 返工次数="2"),
+            self.card("c", 当前环节="用户运营", 状态="等你决定", 等你决定="选哪个"),
+        ])
+        board = self.board(out)
+        wide = board.split('<div class="only-ml"', 1)[0]
+        narrow = board.split('<div class="only-ml"', 1)[1]
+        for part in (wide, narrow):
+            self.assertEqual(re.findall(r'data-sector="([^"]+)"', part), ["开发", "运营"])
+        self.assertIn("grid-template-columns:repeat(7,minmax(0,1fr))", wide)
+        self.assertIn("grid-template-columns:repeat(5,minmax(0,1fr))", wide)
+        heads = self.heads(board)
+        self.assertEqual(heads, build.STAGES * 2)
+        self.assertEqual(heads.count("项目负责人"), 2)  # 宽屏、窄屏各一次，不重复
+        # 运营组排在开发组之后
+        self.assertLess(wide.index('data-sector="开发"'), wide.index('data-sector="运营"'))
+        # 等你决定 / 卡住 引用运营岗位：首字头像能显示
+        self.assertIn(">用</span>用户运营</span>", out)
+        self.assertIn(">审</span>审核</span>", out)
+        self.assertIn(">用户运营</span></a>", out)  # 项目负责人列里的等你决定引用写原环节
+
+    def test_ops_only_shows_lead_plus_ops(self):
+        out = self.render([self.card("a", 当前环节="内容运营"), self.card("b", 当前环节="项目负责人")])
+        self.assertNotIn("data-sector", out)
+        board = self.board(out)
+        self.assertIn("grid-template-columns:repeat(6,minmax(0,1fr))", board)
+        self.assertEqual(self.heads(board), (["项目负责人"] + self.OPS) * 2)
+        for role in ("产品经理", "工程师", "运维"):
+            self.assertNotIn(role, board)
+
+    def test_sector_detection(self):
+        # 已完成卡写“完成”不算任何板块；已完成卡写运营岗位名算运营；只有项目负责人的卡按开发显示
+        groups = lambda cards: [n for n, _ in build.board_groups([build.make_task(c, NOW, 3, {}) for c in cards])]
+        self.assertEqual(groups([]), ["开发"])
+        self.assertEqual(groups([self.card("a", 当前环节="项目负责人")]), ["开发"])
+        self.assertEqual(groups([self.card("b", 当前环节="完成", 状态="已完成")]), ["开发"])
+        self.assertEqual(groups([self.card("c", 当前环节="审核", 状态="已完成")]), ["运营"])
+        self.assertEqual(groups([self.card("d", 当前环节="审核"), self.card("e", 当前环节="测试", 状态="已完成")]), ["开发", "运营"])
+
+    def test_groups_follow_all_projects_when_filtered(self):
+        # 分组按配置里全部项目的卡定，切到只有开发卡的项目时也是两组（页面不随筛选重排）
+        config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)}]}
+        out = self.render([self.card("a"), self.card("b", 项目="Birch", 当前环节="审核")], config)
+        p1 = out.split('data-p="p1"', 1)[1].split("</main>", 1)[0]
+        self.assertIn('data-sector="运营"', p1)
+
+    def test_mixed_dataset(self):
+        data = Path(__file__).resolve().parent / "数据" / "mixed" / "config.json"
+        config = build.load_config(data)
+        cards, missing = build.scan(config, data)
+        good = [c for c in cards if not c.errors]
+        bad = [c for c in cards if c.errors]
+        self.assertEqual([c.errors for c in bad], [["当前环节「前端」不是 12 个岗位之一"]])
+        roles = {c.fields["当前环节"] for c in good}
+        self.assertTrue(set(self.OPS) <= roles)
+        out = build.render(good, bad, config, NOW, missing)
+        self.assertEqual(re.findall(r'data-sector="([^"]+)"', self.board(out)), ["开发", "运营"] * 2)
 
 
 class ProjectOrderTest(Base):
