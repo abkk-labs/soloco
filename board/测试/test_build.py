@@ -689,6 +689,156 @@ class AnchorTest(Base):
 
 
 
+# ---------------------------------------------------------------- 已完成区的项目下拉（B40）
+
+PICKER_HARNESS = r"""
+var store={},sets=[],log={scrollBy:[],focus:[]},L={};
+function attrs(o){var a=o||{};return {getAttribute:function(k){return k in a?a[k]:null;},setAttribute:function(k,v){a[k]=String(v);}};}
+var body=attrs({'data-view':'mixed','data-project':'p0','data-range':'10'});
+function sel(self,top){var s=attrs({'data-self':self});s.value=self;s.matches=function(q){return q==='select.dproj-sel';};
+  s.focus=function(o){log.focus.push([self,!!(o&&o.preventScroll)]);};
+  s.closest=function(q){return q==='section'?secs[self]:null;};return s;}
+var secs={},sels={};
+TOPS.forEach(function(kt){var k=kt[0];sels[k]=sel(k);secs[k]={getBoundingClientRect:function(){return {top:kt[1]};},
+  querySelector:function(q){return q==='select.dproj-sel'?sels[k]:null;}};});
+var document={body:body,readyState:'complete',getElementById:function(i){var m=/^(p\d+)-done$/.exec(i);return m&&secs[m[1]]||null;},
+  addEventListener:function(t,f){(L[t]=L[t]||[]).push(f);}};
+var window={scrollTo:function(){},scrollBy:function(x,y){log.scrollBy.push([x,y]);},addEventListener:function(){}};
+var location={pathname:'/',search:'',hash:''},history={state:null,replaceState:function(){}};
+var localStorage={getItem:function(k){return k in store?store[k]:null;},setItem:function(k,v){store[k]=String(v);sets.push(k);}};
+eval(SCRIPT);
+function change(from,to){var s=sels[from];s.value=to;(L.change||[]).forEach(function(f){f({target:s});});
+  return {project:body.getAttribute('data-project'),own:s.value,saved:store.K?JSON.parse(store.K):null};}
+var out={a:change('p0','p3')};out.b=change('p3','p1');out.bad=change('p1','p9');out.disabled=change('p1','');
+out.other=(function(){var x=attrs();x.matches=function(){return false;};(L.change||[]).forEach(function(f){f({target:x});});return body.getAttribute('data-project');})();
+out.log=log;out.sets=sets;
+console.log(JSON.stringify(out));
+"""
+
+
+class DoneProjectPickerTest(Base):
+    """B40：已完成区区头的“项目”下拉，和页头“项目”是同一个筛选（body[data-project]）。"""
+
+    def multi(self, missing=()):
+        config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)},
+                                                {"name": "Summit", "path": str(self.root)}]}
+        cards = [self.card("m", 任务="Meadow完成", 状态="已完成"), self.card("b", 项目="Birch", 任务="Birch完成", 状态="已完成"),
+                 self.card("s", 项目="Summit", 任务="Summit 进行中"), self.card("o", 任务="还在做")]
+        return self.render(cards, config, missing)
+
+    def head(self, out, key):
+        main = out.split(f'<main class="pv r-main" data-p="{key}"', 1)[1].split("</main>", 1)[0]
+        sec = main.split(f'id="{key}-done"', 1)[1].split("</section>", 1)[0]
+        return sec.split('<div style="background:var(--card)', 1)[0]
+
+    def test_each_variant_selects_itself(self):
+        out = self.multi()
+        keys = dict(re.findall(r'data-set="project" data-k="(p\d+)" title="([^"]*)"', out))
+        self.assertEqual(keys, {"p0": "全部", "p1": "Birch", "p2": "Meadow", "p3": "Summit"})
+        for key, name in keys.items():
+            with self.subTest(key=key):
+                head = self.head(out, key)
+                self.assertEqual(head.count('<select class="dproj-sel"'), 1)
+                self.assertIn(f'data-self="{key}"', head)
+                self.assertEqual(re.findall(r'<option value="(p\d+)" selected>', head), [key])
+                # 选项顺序和页头一致
+                self.assertEqual(re.findall(r'<option value="(p\d+)"', head), list(keys))
+                self.assertIn(f'<span class="dproj-v">{name}</span>', head)
+                self.assertIn(f'<label class="dproj{"" if key == "p0" else " on"}" title="{name}">', head)
+                self.assertIn('autocomplete="off"', head)
+                self.assertNotIn("data-set", head.split('<select', 1)[1].split("</select>", 1)[0])  # 不走按钮那条路
+                # 下拉在范围分段前面，两者包在同一个容器里
+                self.assertLess(head.index('class="dproj-tail"'), head.index("<label"))
+                self.assertLess(head.index("</label>"), head.index('data-set="range"'))
+
+    def test_single_project_no_picker_head_unchanged(self):
+        out = self.render([self.card("a", 状态="已完成"), self.card("b")])
+        self.assertEqual(re.findall(r'data-set="project" data-k="(p\d+)"', out), ["p0", "p1"])
+        body = out.split("</head>", 1)[1]
+        body = re.sub(r"<script>.*?</script>", "", body, flags=re.S)
+        self.assertNotIn("dproj", body)
+        for key in ("p0", "p1"):
+            head = self.head(out, key)
+            self.assertIn(f'<span style="flex:1;"></span><div style="{build.SEG_TRACK}"><button type="button" class="seg" data-set="range" data-k="10"', head)
+            self.assertTrue(head.endswith("今天</button></div></div>"), head[-80:])
+        # 一个可选项目 + 一个找不到路径的：可选的不到 2 个，也不出下拉
+        out = self.render([self.card("a", 状态="已完成")], missing=[build.Missing("Birch", "/nope")])
+        self.assertNotIn("dproj", re.sub(r"<script>.*?</script>", "", out.split("</head>", 1)[1], flags=re.S))
+
+    def test_missing_project_listed_but_disabled(self):
+        out = self.multi(missing=[build.Missing("Driftwood", "/nope")])
+        for key in ("p0", "p2"):
+            head = self.head(out, key)
+            self.assertIn("<option disabled>Driftwood（找不到路径）</option></select>", head)
+            self.assertNotIn('value="Driftwood"', head)
+
+    def test_names_escaped(self):
+        config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}]}
+        cards = [self.card("a", 状态="已完成"), self.card("b", 项目='<b>"x"&', 状态="已完成")]
+        out = self.render(cards, config, missing=[build.Missing("<i>", "/nope")])
+        self.assertNotIn("<b>", out)
+        self.assertNotIn("<i>", out)
+        self.assertIn('<option value="p1">&lt;b&gt;&quot;x&quot;&amp;</option>', out)
+        self.assertIn("<option disabled>&lt;i&gt;（找不到路径）</option>", out)
+
+    def test_no_color_literals_in_picker(self):
+        out = self.multi(missing=[build.Missing("Driftwood", "/nope")])
+        heads = "".join(re.findall(r'<label class="dproj.*?</label>', "".join(self.head(out, k) for k in ("p0", "p1"))))
+        self.assertIn("dproj", heads)  # 只看下拉本身（区头的绿色 ✓ 图标本来就有白字）
+        self.assertEqual(re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", heads), [])
+        css = "".join(l for l in build.CSS.splitlines() if "dproj" in l)
+        self.assertEqual(re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", css), [])
+        used = set(re.findall(r"var\(--([a-z0-9-]+)\)", css))
+        self.assertEqual(used, {"seg-track", "fg2", "fg3", "blue-a", "blue-t", "press1", "press2", "focus"})
+        for theme in (build.THEME_LIGHT, build.THEME_DARK):
+            self.assertEqual(used - set(theme), set())
+
+    def test_class_names_do_not_clash_with_panel(self):
+        import serve  # noqa: E402  服务模式的详情面板占用了 .dp / .dp-*
+        self.assertIsNone(re.search(r"\.dp(?![a-z])", build.CSS))
+        self.assertNotIn("dproj", serve.PANEL_CSS + serve.PANEL_SCRIPT)
+
+    def test_done_rows_narrow_columns(self):
+        out = self.multi()
+        row = re.search(r'<a class="hv-row r-done".*?</a>', out).group(0)
+        for cls in ("d-pname", "d-tier", "d-rw", "d-time"):
+            self.assertEqual(row.count(f'class="{cls}"'), 1, cls)
+        css = build.CSS
+        narrow = css.split("@media (min-width:900px){", 1)[0]
+        wide = css.split("@media (min-width:900px){", 1)[1]
+        self.assertIn(".r-done{grid-template-columns:minmax(0,1fr) auto auto}", narrow)
+        self.assertIn("@media (max-width:899.98px){", narrow)
+        self.assertIn(".d-pname,.d-tier,.d-rw{display:none!important}}", narrow)
+        self.assertIn(".d-time{white-space:nowrap}", css)
+        self.assertIn(".r-done{grid-template-columns:minmax(0,1fr) minmax(0,200px) 40px 72px 100px}", wide)  # ≥ 900 不变
+
+    def run_picker(self) -> dict:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("本机没有 node，跳过页面脚本测试")
+        names = {"全部": "p0", "Birch": "p1", "Meadow": "p2", "Summit": "p3"}
+        script = build.SCRIPT.replace("__MAP__", json.dumps(names)).replace("__KEY__", "K").replace("__TK__", "T")
+        tops = [["p0", 500], ["p1", 300], ["p2", 900], ["p3", 650]]
+        code = f"var SCRIPT={json.dumps(script)},TOPS={json.dumps(tops)};" + PICKER_HARNESS
+        r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_change_sets_project_and_saves(self):
+        out = self.run_picker()
+        # 全部 → Summit：改 data-project、save() 按项目名存、本下拉复位成自己
+        self.assertEqual(out["a"], {"project": "p3", "own": "p0", "saved": {"view": "mixed", "project": "Summit", "range": "10"}})
+        self.assertEqual(out["b"], {"project": "p1", "own": "p3", "saved": {"view": "mixed", "project": "Birch", "range": "10"}})
+        # 不认识的值、找不到路径的空值：不改状态，下拉照样复位
+        self.assertEqual(out["bad"], {"project": "p1", "own": "p1", "saved": {"view": "mixed", "project": "Birch", "range": "10"}})
+        self.assertEqual(out["disabled"]["project"], "p1")
+        self.assertEqual(out["other"], "p1")  # 别的 change 事件不管
+        # 新显示的那份已完成区滚回原来的屏幕位置（新 top − 旧 top），焦点移到它的下拉，不滚动
+        self.assertEqual(out["log"]["scrollBy"], [[0, 650 - 500], [0, 300 - 650]])
+        self.assertEqual(out["log"]["focus"], [["p3", True], ["p1", True]])
+        self.assertEqual(set(out["sets"]), {"K"})
+
+
 # ---------------------------------------------------------------- 暗色主题（B26）
 
 THEME_HARNESS = r"""

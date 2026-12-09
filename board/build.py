@@ -700,10 +700,33 @@ class Missing:
     path: str
 
 
+def done_project_picker(key: str, keys: dict[str, str], missing: list[Missing]) -> str:
+    """已完成区区头的“项目”下拉（B40）。和页头“项目”是同一个筛选：只是 body[data-project] 的另一个入口，自己不存值。
+
+    keys：项目名 → key（含“全部”→ p0，顺序和页头一致）；key：本份页面的 key，生成时就把它写成 selected。
+    可选项目（不含找不到路径的）少于 2 个时返回空串，区头和 B40 之前逐字节一致。
+    类名用 dproj 前缀：.dp 已被服务模式的详情面板占用。
+    """
+    if len(keys) - 1 < 2:
+        return ""
+    name = next(n for n, k in keys.items() if k == key)
+    opts = "".join(f'<option value="{k}"{" selected" if k == key else ""}>{esc(n)}</option>' for n, k in keys.items())
+    opts += "".join(f'<option disabled>{esc(m.name)}（找不到路径）</option>' for m in missing)
+    return (
+        f'<label class="dproj{" on" if key != "p0" else ""}" title="{esc(name)}"><span class="dproj-k">项目</span>'
+        f'<span class="dproj-v">{esc(name)}</span>'
+        '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" style="flex:none;"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        f'<select class="dproj-sel" data-self="{key}" autocomplete="off" aria-label="已完成区按项目筛选，与页头“项目”是同一个筛选">{opts}</select></label>'
+    )
+
+
 def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: list[str], initials: dict[str, str],
                    problems: list[Problem], missing: list[Missing], config_names: list[str], now: datetime,
-                   groups: Groups) -> tuple[str, str]:
-    """渲染一个项目筛选值（sel=None 表示全部）下的整页内容；返回 (main HTML, 筛选栏里的问题链接)。"""
+                   groups: Groups, keys: dict[str, str] | None = None) -> tuple[str, str]:
+    """渲染一个项目筛选值（sel=None 表示全部）下的整页内容；返回 (main HTML, 筛选栏里的问题链接)。
+
+    keys：项目名 → key（同页头），用来生成已完成区的项目下拉；不传就不出下拉。
+    """
     ids = {k: f"{key}-{k}" for k in ("wait", "stuck", "done", "err")}
     tasks = all_tasks if sel is None else [t for t in all_tasks if t.p == sel]
     open_ = [t for t in tasks if not t.done]
@@ -805,11 +828,15 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
             for k, label in (("10", "最近 10 条"), ("7d", "最近 7 天"), ("today", "今天"))
         )
         note_html = "".join(f'<span class="rg" data-r="{k}">{esc(v)}</span>' for k, v in notes.items())
+        picker = done_project_picker(key, keys, missing) if keys else ""
+        tail = f'<div style="{SEG_TRACK}">{seg}</div>'
+        if picker:
+            tail = f'<div class="dproj-tail">{picker}{tail}</div>'
         out.append(f'<section id="{ids["done"]}" style="display:flex;flex-direction:column;gap:8px;">')
         out.append(section_head(
             '<span style="width:16px;height:16px;border-radius:50%;background:var(--green);color:#ffffff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;">✓</span>',
             "已完成", "", len(done_all), "var(--fg3)", note_html,
-            f'<span style="flex:1;"></span><div style="{SEG_TRACK}">{seg}</div>'))
+            f'<span style="flex:1;"></span>{tail}'))
         out.append(f'<div style="background:var(--card);border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">')
         for k, items in ranges.items():
             out.append(f'<div class="rg" data-r="{k}" style="display:contents;">')
@@ -821,9 +848,9 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
                     '<span style="display:flex;align-items:center;gap:8px;min-width:0;"><span style="width:14px;height:14px;border-radius:50%;background:var(--green);color:#ffffff;font-size:8px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">✓</span>'
                     f'<span title="{esc(t.n)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);font-size:13px;">{esc(t.n)}</span></span>'
                     f'<span title="{esc(t.p)}" style="display:flex;align-items:center;gap:6px;min-width:0;"><span{pi_cls(t.pi)} style="{PROJ_SQ16}">{esc(t.pi)}</span>'
-                    f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(t.p)}</span></span>'
-                    f'<span><span>{esc(t.s)}</span>档</span><span>{esc(f"返工 {t.rw} 次" if t.rw > 0 else "—")}</span>'
-                    f'<span style="font-variant-numeric:tabular-nums;text-align:right;">{esc(t.time_short)}</span></a>'
+                    f'<span class="d-pname" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(t.p)}</span></span>'
+                    f'<span class="d-tier"><span>{esc(t.s)}</span>档</span><span class="d-rw">{esc(f"返工 {t.rw} 次" if t.rw > 0 else "—")}</span>'
+                    f'<span class="d-time" style="font-variant-numeric:tabular-nums;text-align:right;">{esc(t.time_short)}</span></a>'
                 )
             out.append("</div>")
         out.append("</div></section>")
@@ -927,7 +954,7 @@ def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, miss
         keys[name] = f"p{i}"
     mains, links = [], []
     for name, key in keys.items():
-        main, link = render_variant(key, None if key == "p0" else name, tasks, projects, initials, problems, missing, config_names, now, groups)
+        main, link = render_variant(key, None if key == "p0" else name, tasks, projects, initials, problems, missing, config_names, now, groups, keys)
         mains.append(main)
         links.append(link)
 
@@ -995,8 +1022,8 @@ html{background:var(--bg)}body{margin:0}
 .r-wrow,.r-srow{grid-template-columns:16px minmax(0,1fr)}
 .r-meta,.r-mcol{grid-column:2}.r-meta{justify-content:flex-start}
 .r-lane{grid-template-columns:minmax(0,1fr)}
-.r-done{grid-template-columns:minmax(0,1fr) 120px 36px 60px 80px}.r-err{grid-template-columns:minmax(0,1fr)}
-@media (max-width:899.98px){.only-m{display:none!important}.fold:not(.ex) .f6{display:none!important}}
+.r-done{grid-template-columns:minmax(0,1fr) auto auto}.r-err{grid-template-columns:minmax(0,1fr)}.d-time{white-space:nowrap}
+@media (max-width:899.98px){.only-m{display:none!important}.fold:not(.ex) .f6{display:none!important}.d-pname,.d-tier,.d-rw{display:none!important}}
 @media (min-width:900px){
 .r-h1{padding:8px 20px}.r-h2{padding:0 20px 10px}.r-main{padding:20px 20px 32px}
 .r-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -1025,6 +1052,13 @@ body[data-range="10"] .rg:not([data-r="10"]),body[data-range="7d"] .rg:not([data
 .thm:hover{background:var(--seg-track)!important}.thm:active{background:var(--press2)!important}
 .pi2{width:auto!important;min-width:14px;padding:0 2px;box-sizing:border-box}
 section[tabindex="-1"]:focus{outline:none}
+.dproj-tail{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;max-width:100%}
+.dproj{position:relative;display:inline-flex;align-items:center;gap:6px;height:26px;box-sizing:border-box;padding:0 8px 0 10px;border-radius:7px;background:var(--seg-track);color:var(--fg2);font-size:12px;font-weight:500;max-width:220px;min-width:0;cursor:pointer}
+.dproj-k{color:var(--fg3);font-weight:400;flex:none}.dproj-v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dproj.on{background:var(--blue-a);color:var(--blue-t)}.dproj.on .dproj-k{color:var(--blue-t)}
+.dproj:hover{box-shadow:inset 0 0 0 100px var(--press1)}.dproj:active{box-shadow:inset 0 0 0 100px var(--press2)}
+.dproj:has(.dproj-sel:focus-visible){box-shadow:0 0 0 3px var(--focus)}
+.dproj-sel{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px;appearance:none;border:0;margin:0}
 """
 
 # 深浅两套颜色（B26）。暗色值照抄 BoardDark 稿；稿里没有的（详情面板、按下、焦点环、遮罩等）按同一规律推，见开发说明。
@@ -1095,6 +1129,8 @@ THEME_BUTTON = (
 # 只存三项选择（视图、项目、已完成范围）；读不到或值无效时用默认值。
 # 页内跳转（href="#…"）：普通点击由脚本滚动并把焦点移到目标区块，不改地址栏、不加历史记录；
 # “#” 和 “#top” 照浏览器原本的规矩回到页顶（“未完成”格就是 href="#"）；带修饰键的点击交给浏览器。带旧锚点打开或手动改锚点时，先滚到目标，再用 replaceState 去掉锚点。
+# 已完成区的项目下拉（B40）：选了新值就直接改 data-project 再 save()，不模拟点页头按钮；本下拉复位成自己那份的 key，
+# 新显示的那份已完成区滚到原来的屏幕位置，焦点移到那份的下拉上。不认识的值忽略。
 SCRIPT = """(function(){var b=document.body,K='__KEY__',M=__MAP__,N={};for(var k in M)N[M[k]]=k;
 try{var s=JSON.parse(localStorage.getItem(K)||'{}')||{};if(s.view==='mixed'||s.view==='project')b.setAttribute('data-view',s.view);
 if(typeof s.project==='string'&&Object.prototype.hasOwnProperty.call(M,s.project))b.setAttribute('data-project',M[s.project]);
@@ -1104,6 +1140,10 @@ document.addEventListener('click',function(e){var t=e.target.closest&&e.target.c
 var set=t.getAttribute('data-set');if(set){b.setAttribute('data-'+set,t.getAttribute('data-k'));save();return;}
 if(t.getAttribute('data-act')==='more'){var f=t.closest('.fold');if(f)f.classList.toggle('ex');}
 if(t.getAttribute('data-act')==='theme'){var r=document.documentElement,nx=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',nx);try{localStorage.setItem('__TK__',nx);}catch(e){}}});
+document.addEventListener('change',function(e){var s=e.target;if(!s.matches||!s.matches('select.dproj-sel'))return;
+var v=s.value,sec=s.closest('section'),y=sec?sec.getBoundingClientRect().top:0;s.value=s.getAttribute('data-self');
+if(!Object.prototype.hasOwnProperty.call(N,v))return;b.setAttribute('data-project',v);save();
+var n=document.getElementById(v+'-done');if(n){window.scrollBy(0,n.getBoundingClientRect().top-y);var ns=n.querySelector('select.dproj-sel');if(ns)try{ns.focus({preventScroll:true});}catch(_){}}});
 function jump(id,focus){if(!id||id==='top'){window.scrollTo(0,0);return;}var el=document.getElementById(id);if(!el)return;el.scrollIntoView();
 if(focus){if(!el.hasAttribute('tabindex'))el.setAttribute('tabindex','-1');try{el.focus({preventScroll:true});}catch(e){}}}
 function hid(h){try{return decodeURIComponent(h);}catch(e){return h;}}
