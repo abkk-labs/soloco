@@ -95,9 +95,11 @@ python3 board/serve.py --config <路径>  # 同 build.py
 
 默认浅色，不看系统设置（B27）；页头右上角的半圆按钮手动切换，选择存在浏览器 `localStorage` 的 `soloco-board-theme`（只存 `light` / `dark`）。主题由 `<head>` 里的脚本在画页面前定好，服务模式每 30 秒自动重载不闪。页面颜色一律写 `var(--名字)`，新加颜色两套都要给值（`test_every_var_defined`、`test_no_hardcoded_colors_left` 会查）。
 
-### 宽屏固定项目栏（出处：`board/build.py` 的页头样式和 `jump()`，B46）
+### 项目栏和列对齐（出处：`board/build.py` 的页头样式、`jump()` 和项目栏脚本，B46、B48）
 
 宽度 ≥ 900 时页头只有“项目”那一行滚动时固定在顶部（实底，页顶外观和以前一样），页内跳转会让出它的高度；< 900 不固定。项目筛选只在页头一处，已完成区跟着筛。列表行的项目列宽屏定宽 140px，长名字省略。
+
+项目栏只占一行（B48）：“全部”固定在最左，放不下时出 ‹ › 按钮一次翻一屏（到头变灰），按钮宽度上限 160px、名字省略但计数完整，截断的名字悬停或键盘聚焦时出提示，选中和聚焦的项目自动滚进可视区，触屏和触控板照常横滑；手机也一样。宽屏下“等你决定”“卡住”“已完成”三区的项目、岗位、时间列在同一竖线上（已完成行有岗位列，取收尾的岗位；≥ 1600 并排时已完成对齐右栏）。关详情面板不滚动页面。
 
 ### 配置分工（出处：`board/build.py` 的 `CONFIG_PATH`、`CONFIG_LOCAL_PATH` 和文件头注释，`.gitignore`）
 
@@ -160,7 +162,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/卸载.ps1  
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 181 个测试（`test_build.py` 77 个、`test_serve.py` 50 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 7 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应，`plugin.json` 有 `version` 且等于 `更新记录.md` 最上面的版本号；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 12 个——解析进展记录时间 6 个、页内跳转 4 个、主题切换 2 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 195 个测试（`test_build.py` 88 个、`test_serve.py` 53 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 7 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应，`plugin.json` 有 `version` 且等于 `更新记录.md` 最上面的版本号；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 22 个——解析进展记录时间 6 个、页内跳转 5 个、主题切换 3 个、项目栏翻页 5 个、关面板不滚动 3 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded,mixed}/`（`mixed` 同时有开发和运营卡，B34），不要手改，改了生成脚本就重新生成。
 
 ## 不进仓库的文件（出处：`.gitignore` 注释）

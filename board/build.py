@@ -368,6 +368,11 @@ FAVICON_SVG = (
 FAVICON_LINK = f'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{quote(FAVICON_SVG, safe="")}">'
 
 
+_CHEV = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false" style="display:block;"><path d="{d}" style="fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round"></path></svg>'
+PJ_ARROW_L = '<button type="button" class="pj-arr" data-dir="-1" aria-label="项目栏向左翻" aria-disabled="true">' + _CHEV.format(d="M7.5 2.5 4 6l3.5 3.5") + '</button>'
+PJ_ARROW_R = '<button type="button" class="pj-arr" data-dir="1" aria-label="项目栏向右翻" aria-disabled="true">' + _CHEV.format(d="M4.5 2.5 8 6l-3.5 3.5") + '</button>'
+
+
 def pi_cls(pi: str) -> str:
     return ' class="pi2"' if len(pi) > 1 else ""
 
@@ -376,15 +381,20 @@ def proj_badge16(t: Task) -> str:
     return (
         f'<span class="r-pb" title="{esc(t.p)}" style="display:inline-flex;align-items:center;gap:6px;max-width:140px;min-width:0;">'
         f'<span{pi_cls(t.pi)} style="{PROJ_SQ16}">{esc(t.pi)}</span>'
-        f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(t.p)}</span></span>'
+        f'<span class="d-pname" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(t.p)}</span></span>'
     )
 
 
 def role_badge(t: Task) -> str:
     return (
-        '<span style="display:inline-flex;align-items:center;gap:5px;width:84px;flex:none;">'
+        '<span class="d-role" style="display:inline-flex;align-items:center;gap:5px;width:84px;flex:none;">'
         '<span style="width:16px;height:16px;border-radius:50%;background:var(--card);box-shadow:0 0 0 .5px var(--ring20);color:var(--fg2);font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;">'
         f'{esc(ROLE_INITIAL[t.r])}</span>{esc(t.r)}</span>'
+    ) if t.r in ROLE_INITIAL else (
+        # 已完成卡不校验“当前环节”（B29），可能不是岗位名：首字取第一个字，名字超宽省略（B48 已完成行加了岗位列）
+        '<span class="d-role" title="' + esc(t.r) + '" style="display:inline-flex;align-items:center;gap:5px;width:84px;flex:none;min-width:0;">'
+        '<span style="width:16px;height:16px;border-radius:50%;background:var(--card);box-shadow:0 0 0 .5px var(--ring20);color:var(--fg2);font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">'
+        f'{esc(t.r[:1])}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(t.r)}</span></span>'
     )
 
 
@@ -819,14 +829,13 @@ def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: l
             if not items:
                 out.append(f'<div style="padding:11px 14px;color:var(--fg4);">{empty_text[k]}</div>')
             for i, t in enumerate(items):
+                mid = f"{t.s}档" + (f" · 返工 {t.rw} 次" if t.rw > 0 else "")
                 out.append(
-                    f'<a class="hv-row r-done" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;gap:12px;align-items:center;padding:8px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:var(--fg3);font-size:12px;">'
-                    '<span style="display:flex;align-items:center;gap:8px;min-width:0;"><span style="width:14px;height:14px;border-radius:50%;background:var(--green);color:#ffffff;font-size:8px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">✓</span>'
-                    f'<span title="{esc(t.n)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);font-size:13px;">{esc(t.n)}</span></span>'
-                    f'<span title="{esc(t.p)}" style="display:flex;align-items:center;gap:6px;min-width:0;"><span{pi_cls(t.pi)} style="{PROJ_SQ16}">{esc(t.pi)}</span>'
-                    f'<span class="d-pname" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(t.p)}</span></span>'
-                    f'<span class="d-tier"><span>{esc(t.s)}</span>档</span><span class="d-rw">{esc(f"返工 {t.rw} 次" if t.rw > 0 else "—")}</span>'
-                    f'<span class="d-time" style="font-variant-numeric:tabular-nums;text-align:right;">{esc(t.time_short)}</span></a>'
+                    f'<a class="hv-row r-done" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;column-gap:10px;align-items:center;padding:8px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:var(--fg3);font-size:12px;">'
+                    '<span style="width:14px;height:14px;border-radius:50%;background:var(--green);color:#ffffff;font-size:8px;font-weight:700;display:flex;align-items:center;justify-content:center;justify-self:center;">✓</span>'
+                    f'<span title="{esc(t.n)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);font-size:13px;min-width:0;">{esc(t.n)}</span>'
+                    f'<span class="d-mid" style="white-space:nowrap;">{esc(mid)}</span>'
+                    f'{row_meta(t)}</a>'
                 )
             out.append("</div>")
         out.append("</div></section>")
@@ -940,13 +949,13 @@ def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, miss
     for name, key in keys.items():
         count = len(open_all) if key == "p0" else sum(t.p == name for t in open_all)
         seg_proj.append(
-            f'<button type="button" class="seg" data-set="project" data-k="{key}" title="{esc(name)}" style="{SEG_BTN}padding:0 10px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;max-width:200px;">'
-            f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(name)}</span>'
+            f'<button type="button" class="seg" data-set="project" data-k="{key}" style="{SEG_BTN}padding:0 10px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;max-width:160px;flex:none;">'
+            f'<span class="pj-n" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(name)}</span>'
             f'<span style="flex:none;color:#8e8e93;font-variant-numeric:tabular-nums;font-weight:400;">{count}</span></button>'
         )
     for m in missing:
         seg_proj.append(
-            f'<button type="button" class="seg" disabled title="找不到路径：{esc(m.path)}" style="{SEG_BTN}padding:0 10px;cursor:not-allowed;color:var(--red-t);display:inline-flex;align-items:center;gap:6px;max-width:200px;">'
+            f'<button type="button" class="seg" disabled title="找不到路径：{esc(m.path)}" style="{SEG_BTN}padding:0 10px;cursor:not-allowed;color:var(--red-t);display:inline-flex;align-items:center;gap:6px;max-width:160px;flex:none;">'
             f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(m.name)}</span>'
             '<span style="flex:none;color:var(--red-t);font-variant-numeric:tabular-nums;font-weight:400;">⚠</span></button>'
         )
@@ -962,9 +971,9 @@ def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, miss
         '<span style="flex:1;"></span>'
         f'<div style="display:flex;align-items:center;gap:8px;"><span style="font-size:12px;color:var(--fg3);">视图</span><div style="{SEG_TRACK}">{seg_view}</div>{THEME_BUTTON}</div></div>'
         '<div class="r-h2" style="display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;">'
-        '<div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;"><span style="font-size:12px;color:var(--fg3);">项目</span>'
-        f'<div style="display:inline-flex;flex-wrap:wrap;padding:2px;border-radius:7px;background:var(--seg-track);gap:2px;max-width:100%;">{"".join(seg_proj)}</div></div>'
-        '<span style="flex:1;"></span>'
+        '<div class="pj" style="display:flex;align-items:center;gap:8px;flex:1 1 0;"><span style="font-size:12px;color:var(--fg3);flex:none;">项目</span>'
+        '<div class="pj-track" style="display:flex;align-items:center;padding:2px;border-radius:7px;background:var(--seg-track);gap:2px;min-width:0;max-width:100%;">'
+        f'{seg_proj[0]}{PJ_ARROW_L}<div class="pj-sc">{"".join(seg_proj[1:])}</div>{PJ_ARROW_R}</div></div>'
         f'<div style="font-size:11px;color:var(--fg3);display:flex;gap:8px;flex-wrap:wrap;"><span>卡住 = 未完成，且返工 ≥ 2 次或超过 {stale_days} 天没更新</span>{"".join(links)}</div>'
         '</div></header>'
     )
@@ -998,8 +1007,8 @@ html{background:var(--bg)}body{margin:0}
 .r-wrow,.r-srow{grid-template-columns:16px minmax(0,1fr)}
 .r-meta,.r-mcol{grid-column:2}.r-meta{justify-content:flex-start}
 .r-lane{grid-template-columns:minmax(0,1fr)}
-.r-done{grid-template-columns:minmax(0,1fr) auto auto}.r-err{grid-template-columns:minmax(0,1fr)}.d-time{white-space:nowrap}
-@media (max-width:899.98px){.only-m{display:none!important}.fold:not(.ex) .f6{display:none!important}.d-pname,.d-tier,.d-rw{display:none!important}}
+.r-done{grid-template-columns:16px minmax(0,1fr) auto}.r-done .r-meta{grid-column:auto}.r-err{grid-template-columns:minmax(0,1fr)}
+@media (max-width:899.98px){.only-m{display:none!important}.fold:not(.ex) .f6{display:none!important}.r-done .d-pname,.r-done .d-role,.d-mid{display:none!important}}
 @media (min-width:900px){
 .r-h1{padding:8px 20px}.r-h2{padding:0 20px 10px}.r-main{padding:20px 20px 32px}
 .r-h1{height:52px}header{position:sticky;top:-44px;z-index:10}
@@ -1007,7 +1016,7 @@ html{background:var(--bg)}body{margin:0}
 .r-wrow{grid-template-columns:16px minmax(0,1fr) 330px}.r-srow{grid-template-columns:16px minmax(0,1fr) 130px 330px}
 .r-meta,.r-mcol{grid-column:auto}.r-meta{justify-content:flex-end}.r-pb{width:140px;flex:none}
 .r-lane{grid-template-columns:132px minmax(0,1fr)}
-.r-done{grid-template-columns:minmax(0,1fr) minmax(0,200px) 40px 72px 100px}.r-err{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+.r-done{grid-template-columns:16px minmax(0,1fr) 130px 330px}.r-err{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
 .only-s{display:none!important}.r-lane.fold:not(.ex) .f8{display:none!important}
 }
 @media (max-width:1179.98px){.only-l{display:none!important}}
@@ -1029,6 +1038,19 @@ body[data-range="10"] .rg:not([data-r="10"]),body[data-range="7d"] .rg:not([data
 .thm:hover{background:var(--seg-track)!important}.thm:active{background:var(--press2)!important}
 .pi2{width:auto!important;min-width:14px;padding:0 2px;box-sizing:border-box}
 section[tabindex="-1"]:focus{outline:none}
+.pj{min-width:100%}@media (min-width:900px){.pj{min-width:320px}}
+.pj-sc{display:flex;gap:2px;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;padding:3px;margin:-3px}
+.pj-sc::-webkit-scrollbar{display:none}
+@media (prefers-reduced-motion:no-preference){.pj-sc{scroll-behavior:smooth}}
+.pj-sc.fl{-webkit-mask-image:linear-gradient(90deg,transparent 3px,black 27px);mask-image:linear-gradient(90deg,transparent 3px,black 27px)}
+.pj-sc.fr{-webkit-mask-image:linear-gradient(270deg,transparent 3px,black 27px);mask-image:linear-gradient(270deg,transparent 3px,black 27px)}
+.pj-sc.fl.fr{-webkit-mask-image:linear-gradient(90deg,transparent 3px,black 27px,black calc(100% - 27px),transparent calc(100% - 3px));mask-image:linear-gradient(90deg,transparent 3px,black 27px,black calc(100% - 27px),transparent calc(100% - 3px))}
+.pj-arr{display:none;appearance:none;border:0;background:transparent;width:22px;height:22px;border-radius:5px;padding:0;flex:none;align-items:center;justify-content:center;color:var(--fg2);cursor:pointer}
+.pj-track.ov .pj-arr{display:flex}
+.pj-arr:hover{background:var(--press1)}.pj-arr:active{background:var(--press2)}
+.pj-arr[aria-disabled="true"]{color:var(--fg4);cursor:default;background:transparent!important}
+.pj-arr:focus-visible{outline:none;box-shadow:0 0 0 3px var(--focus)}
+.pj-tip{position:fixed;z-index:20;max-width:320px;padding:4px 8px;border-radius:6px;background:var(--inv-bg);color:var(--inv-fg);font-size:12px;line-height:1.4;pointer-events:none;overflow-wrap:anywhere;box-shadow:var(--sh-seg)}
 """
 
 # 深浅两套颜色（B26）。暗色值照抄 BoardDark 稿；稿里没有的（详情面板、按下、焦点环、遮罩等）按同一规律推，见开发说明。
@@ -1103,6 +1125,9 @@ THEME_BUTTON = (
 # “#” 和 “#top” 照浏览器原本的规矩回到页顶（“未完成”格就是 href="#"）；带修饰键的点击交给浏览器。带旧锚点打开或手动改锚点时，先滚到目标，再用 replaceState 去掉锚点。
 # 宽屏（≥ 900）页头 sticky、top 为负，只留项目行固定在顶上（B46）；跳转时让出固定栏的可见高度（页头总高 + 负 top）再加 12px，
 # 实时量，项目行换行变高也对；窄屏页头不是 sticky，偏移为 0。
+# 项目栏（B48）：一行放不下时出 ‹ ›，一次翻一屏并对齐到按钮边；有内容的一侧渐隐；选中项和聚焦项自动滚入；名字被截断才出提示。
+# 本脚本在 <body> 开头运行、页头还没生成，项目栏部分等 DOMContentLoaded 再跑。平滑滚动交给 CSS（.pj-sc 只在
+# prefers-reduced-motion:no-preference 时 scroll-behavior:smooth），脚本里不用 matchMedia；瞬间跳时临时改成 auto。
 SCRIPT = """(function(){var b=document.body,K='__KEY__',M=__MAP__,N={};for(var k in M)N[M[k]]=k;
 try{var s=JSON.parse(localStorage.getItem(K)||'{}')||{};if(s.view==='mixed'||s.view==='project')b.setAttribute('data-view',s.view);
 if(typeof s.project==='string'&&Object.prototype.hasOwnProperty.call(M,s.project))b.setAttribute('data-project',M[s.project]);
@@ -1123,7 +1148,34 @@ var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a)return;e.preventD
 function dropHash(){if(!location.hash)return;jump(hid(location.hash.slice(1)),false);
 try{history.replaceState(history.state,'',location.pathname+location.search);}catch(e){}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',dropHash);else dropHash();
-window.addEventListener('hashchange',dropHash);})();"""
+window.addEventListener('hashchange',dropHash);
+function pj(){var tr=document.querySelector('.pj-track');if(!tr)return;var sc=tr.querySelector('.pj-sc'),aL=tr.querySelector('.pj-arr[data-dir="-1"]'),aR=tr.querySelector('.pj-arr[data-dir="1"]'),F=24;
+function upd(){var max=sc.scrollWidth-sc.clientWidth,x=sc.scrollLeft,ov=max>1,l=ov&&x>1,r=ov&&x<max-1;
+tr.classList.toggle('ov',ov);sc.classList.toggle('fl',l);sc.classList.toggle('fr',r);aL.setAttribute('aria-disabled',l?'false':'true');aR.setAttribute('aria-disabled',r?'false':'true');}
+function go(d,smooth){if(Math.abs(d)<1)return;if(smooth){sc.scrollLeft+=d;return;}sc.style.scrollBehavior='auto';sc.scrollLeft+=d;sc.style.scrollBehavior='';}
+function ensure(el,smooth){if(!el||!sc.contains(el))return;var s=sc.getBoundingClientRect(),e=el.getBoundingClientRect();
+if(e.left<s.left+F)go(e.left-(s.left+F),smooth);else if(e.right>s.right-F)go(Math.min(e.right-(s.right-F),e.left-(s.left+F)),smooth);}
+function page(dir){var s=sc.getBoundingClientRect(),it=[].slice.call(sc.children),k,e;
+if(dir>0){for(k=0;k<it.length;k++){e=it[k].getBoundingClientRect();if(e.right>s.right-F+.5&&e.left>s.left+F+1){go(e.left-(s.left+F),true);return;}}}
+else{for(k=it.length-1;k>=0;k--){e=it[k].getBoundingClientRect();if(e.left<s.left+F-.5&&e.right<s.right-F-1){go(e.width>s.width-2*F?e.left-(s.left+F):e.right-(s.right-F),true);return;}}}
+go(dir*(sc.clientWidth-2*F),true);}
+var raf=0,ft=0;function later(){clearTimeout(ft);ft=setTimeout(function(){var a=document.activeElement;if(a&&tr.contains(a)&&a.classList.contains('seg')&&a.matches(':focus-visible'))show(a);},150);}
+sc.addEventListener('scroll',function(){hide();later();if(!raf)raf=requestAnimationFrame(function(){raf=0;upd();});},{passive:true});
+if(window.ResizeObserver)new ResizeObserver(upd).observe(sc);else window.addEventListener('resize',upd);
+tr.addEventListener('click',function(e){var a=e.target.closest('.pj-arr');if(a){if(a.getAttribute('aria-disabled')!=='true')page(+a.getAttribute('data-dir'));return;}
+var bt=e.target.closest('.seg');if(bt)ensure(bt,true);});
+sc.addEventListener('focusin',function(e){ensure(e.target.closest('.seg'),true);});
+function sel(){return sc.querySelector('.seg[data-k="'+b.getAttribute('data-project')+'"]');}
+upd();ensure(sel(),false);
+var tip=document.createElement('div'),tt=0;tip.className='pj-tip';tip.setAttribute('aria-hidden','true');tip.hidden=true;document.body.appendChild(tip);
+function hide(){clearTimeout(tt);tip.hidden=true;}
+function show(bt){var n=bt.querySelector('.pj-n');if(!n||n.scrollWidth<=n.clientWidth)return;tip.textContent=n.textContent;tip.hidden=false;
+var r=bt.getBoundingClientRect(),w=tip.offsetWidth,x=Math.max(8,Math.min(r.left,document.documentElement.clientWidth-w-8));tip.style.left=x+'px';tip.style.top=(r.bottom+6)+'px';}
+tr.addEventListener('mouseover',function(e){var bt=e.target.closest('.seg');if(!bt||bt.contains(e.relatedTarget))return;clearTimeout(tt);tt=setTimeout(function(){show(bt);},400);});
+tr.addEventListener('mouseout',function(e){var bt=e.target.closest('.seg');if(bt&&!bt.contains(e.relatedTarget)&&document.activeElement!==bt)hide();});
+tr.addEventListener('focusin',function(e){var bt=e.target.closest('.seg');hide();if(bt)later();});
+tr.addEventListener('focusout',hide);document.addEventListener('keydown',function(e){if(e.key==='Escape')hide();});window.addEventListener('scroll',hide,{passive:true});}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',pj);else pj();})();"""
 
 
 def read_card_safe(path: Path, source: str = "") -> Card:

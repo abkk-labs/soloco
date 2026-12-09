@@ -332,7 +332,8 @@ function close(){
   if(!o||!document.contains(o)||o.offsetParent===null){o=null;
     var as=document.querySelectorAll('a[href]');for(var i=0;i<as.length;i++){if(as[i].offsetParent!==null&&cardPath(as[i])===path){o=as[i];break;}}}
   if(!o){var ms=document.querySelectorAll('main');for(var j=0;j<ms.length;j++)if(ms[j].offsetParent!==null){o=ms[j];o.setAttribute('tabindex','-1');break;}}
-  if(o)o.focus();
+  // 焦点回到卡片链接但不滚动（B48）：从 ?card= 打开时没有触发元素，focus() 默认会把页面滚到那张卡
+  if(o){var y=window.scrollY;try{o.focus({preventScroll:true});}catch(e){o.focus();}if(window.scrollY!==y)window.scrollTo(window.scrollX,y);}
 }
 function cardPath(a){var href=a.getAttribute('href')||'';if(href.indexOf('/?card=')!==0)return null;try{return new URLSearchParams(href.slice(1)).get('card');}catch(e){return null;}}
 document.addEventListener('click',function(e){

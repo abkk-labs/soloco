@@ -322,7 +322,7 @@ class ProjectOrderTest(Base):
         return {"stale_days": 3, "projects": [{"name": n, "path": str(self.root / n)} for n in names]}
 
     def seg_names(self, out):
-        return re.findall(r'data-set="project" data-k="p\d+" title="([^"]*)"', out)
+        return re.findall(r'data-set="project" data-k="p\d+"[^>]*><span class="pj-n"[^>]*>([^<]*)</span>', out)
 
     def test_config_order_does_not_matter(self):
         # birch 小写开头：按码位会排在 Summit 后面，不区分大小写才排在前面
@@ -391,7 +391,7 @@ class DoneByProjectTest(Base):
     def render2(self):
         config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)}]}
         out = self.render(self.done_cards(), config)
-        keys = dict(re.findall(r'data-set="project" data-k="(p\d+)" title="([^"]*)"', out))
+        keys = dict(re.findall(r'data-set="project" data-k="(p\d+)"[^>]*><span class="pj-n"[^>]*>([^<]*)</span>', out))
         self.assertEqual(keys, {"p0": "全部", "p1": "Birch", "p2": "Meadow"})
         return out
 
@@ -582,7 +582,7 @@ class OtherNamesOrderTest(Base):
                 self.assertEqual(skipped, [f"找不到项目路径，已跳过：{real / n}" for n in ("birch", "Summit")])
                 page = (self.root / "看板.html").read_text(encoding="utf-8")
                 # 筛选栏：可用项目在前，目录不存在的红色禁用按钮在后，之间按字母序
-                seg = re.findall(r'class="seg"(?: data-set="project" data-k="p\d+"| disabled) title="([^"]*)"', page)
+                seg = ["".join(g) for g in re.findall(r'class="seg"(?: data-set="project" data-k="p\d+"[^>]*><span class="pj-n"[^>]*>([^<]*)</span>| disabled title="([^"]*)")', page)]
                 self.assertEqual(seg, ["全部", "Meadow", f"找不到路径：{real / 'birch'}", f"找不到路径：{real / 'Summit'}"])
                 # 格式有误区的“找不到路径”行（每个筛选视图各一份，顺序都一样）
                 rows = re.findall(r"项目「<span>([^<]*)</span>」的目录不存在", page)
@@ -746,18 +746,50 @@ class DoneSectionTest(Base):
         self.assertNotIn("!important", out.split("<header", 1)[1].split("</header>", 1)[0])
 
     def test_done_rows_narrow_columns(self):
+        # B48：已完成行四列（勾 / 任务名 / 档位·返工 / row_meta），< 900 只留勾、任务名、项目方块和时间，外观同 B48 之前
         out = self.multi()
         row = re.search(r'<a class="hv-row r-done".*?</a>', out).group(0)
-        for cls in ("d-pname", "d-tier", "d-rw", "d-time"):
+        for cls in ("d-pname", "d-role", "d-mid", "r-meta"):
             self.assertEqual(row.count(f'class="{cls}"'), 1, cls)
-        css = build.CSS
-        narrow = css.split("@media (min-width:900px){", 1)[0]
-        wide = css.split("@media (min-width:900px){", 1)[1]
-        self.assertIn(".r-done{grid-template-columns:minmax(0,1fr) auto auto}", narrow)
+        for gone in ("d-tier", "d-rw", "d-time"):
+            self.assertNotIn(gone, out)
+            self.assertNotIn(gone, build.CSS)
+        narrow, wide = build.CSS.split("@media (min-width:900px){", 1)
+        self.assertIn(".r-done{grid-template-columns:16px minmax(0,1fr) auto}.r-done .r-meta{grid-column:auto}", narrow)
         self.assertIn("@media (max-width:899.98px){", narrow)
-        self.assertIn(".d-pname,.d-tier,.d-rw{display:none!important}}", narrow)
-        self.assertIn(".d-time{white-space:nowrap}", css)
-        self.assertIn(".r-done{grid-template-columns:minmax(0,1fr) minmax(0,200px) 40px 72px 100px}", wide)  # ≥ 900 不变
+        self.assertIn(".r-done .d-pname,.r-done .d-role,.d-mid{display:none!important}}", narrow)
+
+    def test_done_rows_share_stuck_grid_on_wide(self):
+        # B48：宽屏已完成行和卡住行同一套网格，项目 / 岗位 / 时间三列落在同一条竖线上
+        wide = build.CSS.split("@media (min-width:900px){", 1)[1].split("}\n@media", 1)[0]
+        grid = "grid-template-columns:16px minmax(0,1fr) 130px 330px"
+        self.assertIn(f".r-srow{{{grid}}}", wide)
+        self.assertIn(f".r-done{{{grid}}}", wide)
+        out = self.multi()
+        row = re.search(r'<a class="hv-row r-done".*?</a>', out).group(0)
+        self.assertIn("column-gap:10px", row)  # 和卡住行列距一致
+        self.assertTrue(row.endswith("</span></span></a>"))
+        self.assertIn('<span class="r-meta"', row)
+
+    def test_done_row_role_and_mid(self):
+        # 岗位列显示收尾岗位；中间一列“档位”或“档位 · 返工 N 次”，不再写“—”
+        out = self.render([self.card("a", 任务="甲完成", 状态="已完成", 当前环节="运维"),
+                           self.card("b", 任务="乙完成", 状态="已完成", 当前环节="工程师", 返工次数="2", 档位="大")])
+        rows = re.findall(r'<a class="hv-row r-done".*?</a>', out.split('<main class="pv r-main" data-p="p0"', 1)[1].split("</main>", 1)[0])
+        self.assertTrue(rows)  # 每个范围（10 条 / 7 天 / 今天）各一份
+        mids = {re.search(r'title="([^"]*完成)"', r).group(1): re.search(r'class="d-mid"[^>]*>([^<]*)<', r).group(1) for r in rows}
+        self.assertEqual(mids, {"甲完成": "中档", "乙完成": "大档 · 返工 2 次"})
+        roles = {re.search(r'title="([^"]*完成)"', r).group(1): re.search(r'class="d-role".*?</span>([^<]*)</span>', r).group(1) for r in rows}
+        self.assertEqual(roles, {"甲完成": "运维", "乙完成": "工程师"})
+        self.assertNotIn("—", "".join(rows))
+
+    def test_done_row_role_not_a_stage(self):
+        # 已完成卡不校验“当前环节”（B29）：不是岗位名时照样显示，首字取第一个字，超宽省略并带 title
+        out = self.render([self.card("a", 任务="做完了", 状态="已完成", 当前环节="完成并归档")])
+        row = re.search(r'<a class="hv-row r-done".*?</a>', out).group(0)
+        self.assertIn('class="d-role" title="完成并归档"', row)
+        self.assertIn(">完</span>", row)
+        self.assertIn("text-overflow:ellipsis", row.split('class="d-role"', 1)[1])
 
 
 class RowMetaAlignTest(Base):
@@ -783,13 +815,169 @@ class RowMetaAlignTest(Base):
 
 # ---------------------------------------------------------------- 暗色主题（B26）
 
+# ---------------------------------------------------------------- 项目栏一行 + 左右翻页（B48）
+
+# 假项目栏：滑动区屏幕左边 100、可视宽 VIEW；按钮宽 WIDTHS，间距 2，滑动区内边距 3。只用 node 跑页面脚本的项目栏部分。
+PJ_HARNESS = r"""
+var SL=100,L={tr:{},sc:{},doc:{},win:{}},log=[];
+function cl(){var c={};return {toggle:function(k,v){if(v)c[k]=1;else delete c[k];},contains:function(k){return !!c[k];}};}
+function on(m){return function(t,f){(m[t]=m[t]||[]).push(f);};}
+function fire(m,t,e){(m[t]||[]).forEach(function(f){f(e);});}
+var sc={_x:0,children:[],style:{},clientWidth:VIEW,classList:cl(),addEventListener:on(L.sc)};
+Object.defineProperty(sc,'scrollWidth',{get:function(){var w=6;WIDTHS.forEach(function(x,i){w+=x+(i?2:0);});return w;}});
+Object.defineProperty(sc,'scrollLeft',{get:function(){return this._x;},set:function(v){var m=Math.max(0,this.scrollWidth-this.clientWidth);
+  log.push(this.style.scrollBehavior==='auto'?'instant':'smooth');this._x=Math.max(0,Math.min(m,v));}});
+sc.getBoundingClientRect=function(){return {left:SL,right:SL+VIEW,width:VIEW,top:0,bottom:24};};
+sc.contains=function(e){return sc.children.indexOf(e)>=0;};
+sc.querySelector=function(q){var m=/data-k="([^"]+)"/.exec(q);return sc.children.filter(function(c){return c._k===m[1];})[0]||null;};
+WIDTHS.forEach(function(w,i){var off=3;for(var j=0;j<i;j++)off+=WIDTHS[j]+2;
+  var n={scrollWidth:NAMEW[i],clientWidth:Math.min(NAMEW[i],w-30),textContent:'名'+i};
+  var it={_k:'p'+(i+1),classList:{contains:function(k){return k==='seg';}},getAttribute:function(k){return k==='data-k'?this._k:null;},
+    closest:function(q){return q==='.seg'?it:null;},contains:function(e){return e===it;},matches:function(){return true;},
+    querySelector:function(){return n;},getBoundingClientRect:function(){var l=SL+off-sc._x;return {left:l,right:l+w,width:w,top:0,bottom:24};}};
+  sc.children.push(it);});
+function arr(d){var a={'data-dir':String(d)};return {getAttribute:function(k){return a[k];},setAttribute:function(k,v){a[k]=v;},
+  closest:function(q){return q==='.pj-arr'?this:null;}};}
+var aL=arr(-1),aR=arr(1);
+var tr={classList:cl(),addEventListener:on(L.tr),contains:function(e){return e===aL||e===aR||sc.contains(e);},
+  querySelector:function(q){return q==='.pj-sc'?sc:q.indexOf('"-1"')>0?aL:aR;}};
+var attrs={'data-view':'mixed','data-project':SEL,'data-range':'10'};
+var tip={style:{},setAttribute:function(){},offsetWidth:120,hidden:false};
+var document={readyState:'complete',body:{getAttribute:function(k){return attrs[k];},setAttribute:function(k,v){attrs[k]=v;},appendChild:function(){}},
+  documentElement:{clientWidth:1200},activeElement:null,addEventListener:on(L.doc),getElementById:function(){return null;},
+  querySelector:function(q){return q==='.pj-track'?tr:null;},createElement:function(){return tip;}};
+var window={addEventListener:on(L.win),scrollTo:function(){}},location={pathname:'/',search:'',hash:''},history={state:null,replaceState:function(){}};
+var localStorage={getItem:function(){return null;},setItem:function(){}};
+function requestAnimationFrame(f){f();return 0;}
+eval(SCRIPT);
+function st(){var v=sc.children.filter(function(c){var r=c.getBoundingClientRect();return r.left>=SL-.5&&r.right<=SL+VIEW+.5;}).map(function(c){return c._k;});
+  return {x:sc._x,ov:tr.classList.contains('ov'),fl:sc.classList.contains('fl'),fr:sc.classList.contains('fr'),
+    l:aL.getAttribute('aria-disabled'),r:aR.getAttribute('aria-disabled'),vis:v,
+    first:sc.children.map(function(c){return c.getBoundingClientRect().left-SL;}).filter(function(x){return x>=0;})[0]};}
+function click(a){fire(L.tr,'click',{target:a});fire(L.sc,'scroll',{});return st();}
+var out={load:st(),loadLog:log.slice(),right:[],left:[]};
+for(var i=0;i<30&&aR.getAttribute('aria-disabled')!=='true';i++)out.right.push(click(aR));
+for(i=0;i<30&&aL.getAttribute('aria-disabled')!=='true';i++)out.left.push(click(aL));
+var it=sc.children[FOCUS];document.activeElement=it;fire(L.sc,'focusin',{target:it});fire(L.tr,'focusin',{target:it});fire(L.sc,'scroll',{});
+out.focus=st();
+setTimeout(function(){out.tip={hidden:tip.hidden,text:tip.textContent||''};console.log(JSON.stringify(out));},300);
+"""
+
+
+class ProjectBarTest(Base):
+    """B48：项目栏一行，“全部”固定最左，放不下时 ‹ › 翻一屏；名字被截断才出提示。"""
+
+    def bar(self, out):
+        return out.split('<div class="pj"', 1)[1].split("</header>", 1)[0]
+
+    def test_structure(self):
+        names = ["Meadow", "Birch", "Summit Driftwood Marble Birch Meadow"]
+        config = {"stale_days": 3, "projects": [{"name": n, "path": str(self.root / n)} for n in names]}
+        cards = [self.card(f"{n}/a", source=n, 项目=n) for n in names]
+        out = self.render(cards, config, [build.Missing("Driftwood", "/nope")])
+        bar = self.bar(out)
+        track = bar.split('<div class="pj-track"', 1)[1]
+        rest = track.split('data-k="p0"', 1)[1].split("</button>", 1)[1]
+        self.assertTrue(rest.startswith(build.PJ_ARROW_L + '<div class="pj-sc">'), rest[:80])  # 全部在滑动区外、‹ 紧跟其后
+        sc = rest.split('<div class="pj-sc">', 1)[1].split("</div>", 1)[0]
+        self.assertEqual(re.findall(r'data-k="(p\d)"', sc), ["p1", "p2", "p3"])
+        self.assertTrue(sc.endswith("⚠</span></button>"))  # 目录不存在的排最后
+        self.assertTrue(track.split('<div class="pj-sc">', 1)[1].split("</div>", 1)[1].startswith(build.PJ_ARROW_R + "</div></div>"))
+        # 项目按钮不再用原生 title（改自制提示），上限 160、不收缩；目录不存在的保留 title
+        for btn in re.findall(r'<button type="button" class="seg"[^>]*>', sc):
+            self.assertIn("max-width:160px;flex:none;", btn)
+            self.assertEqual("title=" in btn, "disabled" in btn, btn)
+        self.assertEqual(sc.count('class="pj-n"'), 3)
+        for d, label in (("-1", "项目栏向左翻"), ("1", "项目栏向右翻")):
+            arrow = build.PJ_ARROW_L if d == "-1" else build.PJ_ARROW_R
+            self.assertIn(f'data-dir="{d}" aria-label="{label}" aria-disabled="true"', arrow)
+        self.assertNotIn(" disabled", build.PJ_ARROW_L + build.PJ_ARROW_R)  # 用 aria-disabled，焦点不丢
+        self.assertNotIn('<span style="flex:1;"></span>', bar)
+        self.assertNotIn("flex-wrap:wrap;padding:2px", bar)  # 不再折行
+
+    def test_css(self):
+        css = build.CSS
+        self.assertIn(".pj-arr{display:none;", css)  # 放得下时不出箭头
+        self.assertIn(".pj-track.ov .pj-arr{display:flex}", css)
+        self.assertIn('.pj-arr[aria-disabled="true"]{color:var(--fg4);', css)
+        self.assertIn("@media (prefers-reduced-motion:no-preference){.pj-sc{scroll-behavior:smooth}}", css)
+        self.assertIn(".pj{min-width:100%}@media (min-width:900px){.pj{min-width:320px}}", css)
+        self.assertIn(".pj-tip{position:fixed;z-index:20;", css)
+
+    def test_script_waits_for_header(self):
+        # SCRIPT 在 <body> 开头，页头还没生成：项目栏部分等 DOMContentLoaded
+        self.assertIn("if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',pj);else pj();", build.SCRIPT)
+        out = self.render([self.card("a")])
+        body = out.split("<body", 1)[1]
+        self.assertLess(body.index("<script>"), body.index("<header"))
+
+    def run_js(self, widths, view, sel="p0", focus=0, namew=None) -> dict:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("本机没有 node，跳过页面脚本测试")
+        script = build.SCRIPT.replace("__MAP__", '{"全部":"p0"}').replace("__KEY__", "k").replace("__TK__", build.THEME_KEY)
+        namew = namew or [40] * len(widths)
+        code = (f"var SCRIPT={json.dumps(script)},WIDTHS={json.dumps(widths)},VIEW={view},SEL={json.dumps(sel)},"
+                f"FOCUS={focus},NAMEW={json.dumps(namew)};" + PJ_HARNESS)
+        r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_fits_no_arrows(self):
+        out = self.run_js([60, 60, 60], 400)
+        self.assertEqual({k: out["load"][k] for k in ("ov", "fl", "fr", "l", "r")},
+                         {"ov": False, "fl": False, "fr": False, "l": "true", "r": "true"})
+        self.assertEqual(out["right"], [])
+
+    def test_page_right_aligns_half_visible_button(self):
+        # 18 个 100 宽的按钮、可视 600：第 6 个（left 513）露一半，翻页后它变成最左一个，留 24 渐隐区
+        out = self.run_js([100] * 18, 600)
+        load = out["load"]
+        self.assertEqual((load["ov"], load["fl"], load["fr"], load["l"], load["r"]), (True, False, True, "true", "false"))
+        first = out["right"][0]
+        self.assertEqual(first["x"], 513 - 24)
+        self.assertEqual(first["vis"][0], "p6")
+        self.assertEqual((first["fl"], first["fr"], first["l"], first["r"]), (True, True, "false", "false"))
+        last = out["right"][-1]
+        self.assertEqual((last["fr"], last["r"], last["l"]), (False, "true", "false"))  # 到头：› 变灰、右侧渐隐消失
+        self.assertIn("p18", last["vis"])
+        xs = [s["x"] for s in out["right"]]
+        self.assertEqual(xs, sorted(set(xs)))  # 每次都往前走
+        back = out["left"][-1]
+        self.assertEqual((back["x"], back["l"], back["fl"]), (0, "true", False))
+        self.assertEqual(out["loadLog"], [])  # 选“全部”时打开不滚
+
+    def test_button_wider_than_view_never_stuck(self):
+        # 375 宽时可视区可能比一个按钮还窄：翻页退化成“下一个按钮”，不能原地不动
+        out = self.run_js([160] * 6, 150)
+        xs = [s["x"] for s in out["right"]]
+        self.assertTrue(xs and xs == sorted(set(xs)), xs)
+        self.assertEqual(out["right"][-1]["r"], "true")
+        ys = [s["x"] for s in out["left"]]
+        self.assertTrue(ys and ys == sorted(set(ys), reverse=True), ys)
+        self.assertEqual(ys[-1], 0)
+
+    def test_selected_scrolled_in_on_load(self):
+        # 记住的是第 15 个：打开（含服务模式 30 秒重载）就瞬间滚到它，离边缘留 24
+        out = self.run_js([100] * 18, 600, sel="p15")
+        self.assertIn("p15", out["load"]["vis"])
+        self.assertEqual(out["loadLog"], ["instant"])
+
+    def test_focus_scrolls_in_and_tip_only_when_truncated(self):
+        out = self.run_js([100] * 18, 600, focus=10, namew=[40] * 10 + [200] + [40] * 7)
+        self.assertIn("p11", out["focus"]["vis"])
+        self.assertEqual(out["tip"], {"hidden": False, "text": "名10"})
+        out = self.run_js([100] * 18, 600, focus=10)
+        self.assertTrue(out["tip"]["hidden"])  # 名字没截断：不出提示
+
+
 THEME_HARNESS = r"""
 var store=STORE,attrs={},dark=DARK,sets=[];
 var root={getAttribute:function(k){return k in attrs?attrs[k]:null;},setAttribute:function(k,v){attrs[k]=v;}};
 var localStorage={getItem:function(k){return k in store?store[k]:null;},setItem:function(k,v){store[k]=String(v);sets.push(k);}};
 var L={};
 var body={getAttribute:function(){return null;},setAttribute:function(){}};
-var document={documentElement:root,body:body,readyState:'complete',getElementById:function(){return null;},
+var document={documentElement:root,body:body,readyState:'complete',getElementById:function(){return null;},querySelector:function(){return null;},
   addEventListener:function(t,f){(L[t]=L[t]||[]).push(f);}};
 function matchMedia(q){return {matches:q.indexOf('dark')>=0&&dark};}
 var window={matchMedia:matchMedia,addEventListener:function(){},scrollTo:function(){}};

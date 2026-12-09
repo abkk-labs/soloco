@@ -579,6 +579,52 @@ class LogTimeTest(unittest.TestCase):
         self.assertIn("'display:block;width:'+markW+';text-align:right;", serve.PANEL_SCRIPT)
 
 
+class PanelCloseScrollTest(unittest.TestCase):
+    """B48：从 ?card= 打开面板后按 Esc（或点关闭）页面不跳。直接取 PANEL_SCRIPT 里 close() 的源码用 node 跑；本机没有 node 时跳过。"""
+
+    # 假页面：已滚到 300；卡片链接在页面下方，普通 focus() 会把页面滚到 2000，focus({preventScroll:true}) 不滚。
+    HARNESS = r"""
+var win={scrollX:0,scrollY:300},window=win,log=[];
+function link(p,vis){return {_p:p,offsetParent:vis?{}:null,focus:function(o){log.push(['focus',this._p,!!(o&&o.preventScroll)]);
+  if(!(o&&o.preventScroll)||OLD)win.scrollY=2000;}};}
+var links=[link('/a/状态.md',true),link('/b/状态.md',false),link('/b/状态.md',true)];
+var main={offsetParent:{},setAttribute:function(k,v){log.push(['attr',k,v]);},focus:links[0].focus};main._p='main';
+win.scrollTo=function(x,y){log.push(['scrollTo',x,y]);win.scrollX=x;win.scrollY=y;};
+var document={contains:function(){return true;},querySelectorAll:function(q){return q==='main'?[main]:links;}};
+var st={path:PATH,opener:null},seq=0,t150=0,ctl=null,board=null,DK='k',root={hidden:false,classList:{remove:function(){}}},dr={textContent:'x'};
+var sessionStorage={removeItem:function(){}};function dropUrlCard(){}function cardPath(a){return a._p;}
+eval(CLOSE);close();
+console.log(JSON.stringify({y:win.scrollY,log:log}));
+"""
+
+    def run_js(self, path: str, old: bool = False) -> dict:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("本机没有 node，跳过前端脚本测试")
+        m = re.search(r"\nfunction close\(\)\{.*?\n\}\n", serve.PANEL_SCRIPT, re.S)
+        self.assertIsNotNone(m)
+        code = f"var CLOSE={json.dumps(m.group(0))},PATH={json.dumps(path)},OLD={json.dumps(old)};" + self.HARNESS
+        r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_focus_back_to_link_without_scroll(self):
+        out = self.run_js("/b/状态.md")
+        self.assertEqual(out["log"], [["focus", "/b/状态.md", True]])  # 跳过不可见的那份，焦点回到可见链接，不滚动
+        self.assertEqual(out["y"], 300)
+
+    def test_main_fallback_without_scroll(self):
+        out = self.run_js("/gone/状态.md")
+        self.assertEqual(out["log"], [["attr", "tabindex", "-1"], ["focus", "main", True]])
+        self.assertEqual(out["y"], 300)
+
+    def test_scroll_restored_if_focus_still_scrolls(self):
+        # 不认 preventScroll 的旧浏览器：focus 还是滚了，就滚回关面板前的位置
+        out = self.run_js("/b/状态.md", old=True)
+        self.assertEqual(out["log"][-1], ["scrollTo", 0, 300])
+        self.assertEqual(out["y"], 300)
+
+
 class ArgsTest(unittest.TestCase):
     def test_defaults(self):
         a = serve.parse_args([])
