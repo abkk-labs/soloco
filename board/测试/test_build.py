@@ -196,7 +196,7 @@ class LegacyStageTest(PageBase):
     def test_old_and_new_land_in_same_column(self):
         cards = [self.card("a", 任务="旧卡", 当前环节="总负责人"), self.card("b", 任务="新卡", 当前环节="项目负责人")]
         self.assertEqual({t["r"] for t in self.model(cards)["tasks"]}, {"项目负责人"})
-        r = self.page(cards, "click($('.vbtn[data-v=\"stages\"]'));var c=$('.col[data-k=\"col-项目负责人\"]');"
+        r = self.page(cards, "click($('.vbtn[data-v=\"stages\"]'));var c=$('.col[data-role=\"项目负责人\"]');"
                              "return {n:c.querySelectorAll('a.card .ctitle').map(txt).sort(),cnt:txt(c.querySelector('.ccnt')),"
                              "av:txt(c.querySelector('.av')),all:document.body.textContent.indexOf('总负责人')};")
         self.assertEqual(r, {"n": ["新卡", "旧卡"], "cnt": "2", "av": "项", "all": -1})
@@ -242,8 +242,8 @@ class SectorTest(PageBase):
 
     OPS = ["用户运营", "内容运营", "活动运营", "数据运营", "审核"]
     WALL = ("var g=$$('.grp').map(function(s){return {label:s.querySelector('.glabel')?s.querySelector('.glabel span').textContent:null,"
-            "cols:s.querySelectorAll('.col').map(function(c){return c.getAttribute('data-k').slice(4);}),"
-            "empty:s.querySelectorAll('.col.e').map(function(c){return c.getAttribute('data-k').slice(4);})};});")
+            "cols:s.querySelectorAll('.col').map(function(c){return c.getAttribute('data-role');}),"
+            "empty:s.querySelectorAll('.col.e').map(function(c){return c.getAttribute('data-role');})};});")
 
     def wall(self, cards, config=None, proj=None):
         go = f"click($('.psel[data-p={json.dumps(proj, ensure_ascii=False)}]'));" if proj else "click($('.vbtn[data-v=\"stages\"]'));"
@@ -282,8 +282,8 @@ class SectorTest(PageBase):
             self.card("c", 当前环节="用户运营", 状态="等你决定", 等你决定="选哪个"),
         ])
         self.assertEqual([x["label"] for x in g], ["开发板块", "运营板块"])
-        self.assertEqual(g[0]["cols"] + g[1]["cols"], build.STAGES)  # 项目负责人只在第一组最前出现一次
-        self.assertEqual(g[1]["empty"], ["内容运营", "活动运营", "数据运营"])
+        self.assertEqual(g[0]["cols"] + g[1]["cols"], build.STAGES[:7] + [build.LEAD] + self.OPS)  # B53：两组最前各一列项目负责人
+        self.assertEqual(g[1]["empty"], ["项目负责人", "内容运营", "活动运营", "数据运营"])  # 没挂到运营的负责人卡：照常一列空列
 
     def test_ops_only_shows_lead_plus_ops(self):
         g = self.wall([self.card("a", 当前环节="内容运营"), self.card("b", 当前环节="项目负责人")])
@@ -293,7 +293,8 @@ class SectorTest(PageBase):
         # 已完成卡写“完成”不算任何板块；已完成卡写运营岗位名算运营
         m = self.model([self.card("a", 当前环节="项目负责人"), self.card("b", 当前环节="完成", 状态="已完成"),
                         self.card("c", 当前环节="审核", 状态="已完成"), self.card("d", 当前环节="测试")])
-        self.assertEqual([t["sec"] for t in m["tasks"]], ["lead", "", "运营", "开发"])
+        # B53：项目负责人卡没有进展记录、项目里两个板块都有卡 → 归开发
+        self.assertEqual([t["sec"] for t in m["tasks"]], ["开发", "", "运营", "开发"])
 
     def test_groups_follow_selected_project(self):
         # 设计稿：只有一个板块有卡时只显示该板块。切到只有开发卡的项目时只有一组；“全部”时两组
@@ -315,6 +316,110 @@ class SectorTest(PageBase):
         m = build.board_model(good, bad, config, NOW, missing)
         r = 假页面.run_page(self, m, "click($('.vbtn[data-v=\"stages\"]'));" + self.WALL + "return g.map(function(x){return x.label;});")["r"]
         self.assertEqual(r, ["开发板块", "运营板块"])
+        # B53：两张项目负责人卡，一张靠同项目只有开发卡挂开发，一张靠进展记录挂运营
+        self.assertEqual({t["n"]: t["sec"] for t in m["tasks"] if t["r"] == build.LEAD and not t["done"]},
+                         {"数据源接入规范": "开发", "社群分层复盘": "运营"})
+
+
+class LeadSectorTest(PageBase):
+    """B53：项目负责人卡按场景挂到开发或运营板块（只靠推断：进展记录 → 同项目其他卡 → 归开发），每张卡只出现一次。"""
+
+    WALL = SectorTest.WALL
+
+    def lead(self, folder: str, body: str = "", **over) -> build.Card:
+        c = self.card(folder, **dict({"任务": folder, "当前环节": "项目负责人"}, **over))
+        if body:
+            c.path.write_text(c.path.read_text(encoding="utf-8") + "\n" + body + "\n", encoding="utf-8")
+            c = build.read_card(c.path, c.source)
+        return c
+
+    def secs(self, cards, config=None):
+        return {t["n"]: t["sec"] for t in self.model(cards, config)["tasks"]}
+
+    def test_function_steps(self):
+        tl = lambda body: build.parse_timeline(body, NOW)
+        f = build.lead_sector
+        self.assertEqual(f(tl("12-07 10:00 工程师 → 项目负责人：交回"), {"运营"}), "开发")  # 第 1 步：记录压过项目
+        self.assertEqual(f(tl("12-07 10:00 项目负责人 → 用户运营：派活"), {"开发"}), "运营")  # 交接先看“交给谁”
+        self.assertEqual(f(tl("12-07 10:00 审核 → 项目负责人：交回"), set()), "运营")  # 交给负责人时看“谁交的”
+        self.assertEqual(f(tl("12-07 10:00 内容运营：写好了"), set()), "运营")  # 发言
+        # 从新往旧：最新一条可用的说了算；只有负责人自己的记录、旧写法、普通行都跳过
+        body = "12-06 09:00 测试 → 项目负责人：通过\n12-07 09:00 数据运营：数据好了\n12-07 10:00 项目负责人：想一想\n12-07：旧写法 工程师\n随便一行"
+        self.assertEqual(f(tl(body), set()), "运营")
+        self.assertEqual(f(tl("12-07 10:00 项目负责人：只有自己"), {"运营", "lead", ""}), "运营")  # 第 2 步：只有一个板块
+        self.assertEqual(f([], {"开发", "运营"}), "开发")  # 第 3 步：两个板块都有
+        self.assertEqual(f([], set()), "开发")  # 第 3 步：没有别的卡
+        self.assertEqual(f([], {"lead", ""}), build.SECTORS[0][0])  # 默认取第一个板块，不写死
+
+    def test_legacy_name(self):
+        c = self.lead("旧卡", "- 12-07 10:00 总负责人 → 审核：派活", 当前环节="总负责人")
+        self.assertEqual(self.secs([c, self.card("x")]), {"旧卡": "运营", "任务": "开发"})
+        c2 = self.lead("旧二", "- 12-07 10:00 总负责人：只有自己")  # 旧名也算负责人，跳过，落到第 2 步
+        self.assertEqual(self.secs([c2, self.card("y", 当前环节="审核")])["旧二"], "运营")
+
+    def test_step2_project_only_and_done_cards_count(self):
+        config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)}]}
+        cards = [self.lead("甲"), self.card("a", 当前环节="内容运营", 状态="已完成"),  # Meadow 只有运营卡（已完成也算）
+                 self.lead("乙", 项目="Birch"), self.card("b", 项目="Birch", 当前环节="架构师")]
+        self.assertEqual({k: v for k, v in self.secs(cards, config).items() if k in "甲乙"}, {"甲": "运营", "乙": "开发"})
+
+    def test_two_groups_each_card_once_and_counts(self):
+        cards = [self.lead("负责人开发", "- 12-07 10:00 架构师 → 项目负责人：方案好了"),
+                 self.lead("负责人运营", "- 12-07 10:00 项目负责人 → 活动运营：派活", 状态="等你决定", 等你决定="选"),
+                 self.card("a", 任务="开发卡"), self.card("b", 任务="运营卡", 当前环节="审核")]
+        r = self.page(cards, "click($('.vbtn[data-v=\"stages\"]'));" + self.WALL +
+                      "return {g:g,lead:$$('.grp').map(function(s){return s.querySelector('.col').querySelectorAll('a.card .ctitle').map(txt);}),"
+                      "cnt:$$('.glabel .tn').map(txt),colcnt:$$('.col[data-role=\"项目负责人\"] .ccnt').map(txt),"
+                      "cards:$$('a.card .ctitle').map(txt).sort()};")
+        self.assertEqual([x["label"] for x in r["g"]], ["开发板块", "运营板块"])
+        self.assertEqual([x["cols"][0] for x in r["g"]], ["项目负责人", "项目负责人"])
+        self.assertEqual(r["lead"], [["负责人开发"], ["负责人运营"]])
+        self.assertEqual(r["cards"], sorted(["负责人开发", "负责人运营", "开发卡", "运营卡"]))  # 每张卡只出现一次
+        self.assertEqual((r["cnt"], r["colcnt"]), (["2", "2"], ["1", "1"]))  # 组计数含本组负责人卡，不重复计
+
+    def test_empty_lead_column_in_other_group(self):
+        cards = [self.lead("负责人", "- 12-07 10:00 工程师 → 项目负责人：交回"), self.card("b", 当前环节="审核")]
+        g = self.page(cards, "click($('.vbtn[data-v=\"stages\"]'));" + self.WALL + "return g;")
+        self.assertEqual(g[1]["cols"][0], "项目负责人")
+        self.assertIn("项目负责人", g[1]["empty"])
+        self.assertNotIn("项目负责人", g[0]["empty"])
+
+    def test_single_sector_no_other_group(self):
+        # 只有负责人卡、推断到运营：只出运营一组（负责人卡也算“有卡”），不出开发组
+        g = self.page([self.lead("甲", "- 12-07 10:00 用户运营 → 项目负责人：交回")],
+                      "click($('.vbtn[data-v=\"stages\"]'));" + self.WALL + "return g;")
+        self.assertEqual(g, [{"label": None, "cols": ["项目负责人", "用户运营", "内容运营", "活动运营", "数据运营", "审核"],
+                              "empty": ["用户运营", "内容运营", "活动运营", "数据运营", "审核"]}])
+
+    def test_narrow_groups_follow_same_rule(self):
+        cards = [self.lead("负责人运营", "- 12-07 10:00 审核 → 项目负责人：交回"), self.card("a", 任务="开发卡")]
+        r = self.page(cards, "click($('.segt.nv button[data-v=\"stages\"]'));"
+                      "return $$('.grp').map(function(s){return [txt(s.querySelector('.glabel span')),s.querySelectorAll('a.card .ctitle').map(txt)];});",
+                      width=375)
+        self.assertEqual(r, [["开发板块", ["开发卡"]], ["运营板块", ["负责人运营"]]])
+
+    def test_detail_shows_inferred_sector(self):
+        cards = [self.lead("甲", "- 12-07 10:00 项目负责人 → 数据运营：派活"), self.card("a", 任务="开发卡")]
+        r = self.page(cards, "click($('.vbtn[data-v=\"stages\"]'));var out=[];['甲','开发卡'].forEach(function(n){click(byText('a.card',n));"
+                      "out.push($$('.fc').filter(function(c){return txt(c.querySelector('.k'))==='板块';}).map(function(c){return txt(c.querySelector('.v'));})[0]);});"
+                      "return out;")
+        self.assertEqual(r, ["运营", "开发"])
+        self.assertNotIn("协调", build.page_html("{}"))
+
+    def test_refresh_moves_same_node_between_groups(self):
+        cfg = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}]}
+        link = lambda p: "/?card=" + quote(str(p), safe="")
+        others = [self.card("a", 任务="开发卡"), self.card("b", 任务="运营卡", 当前环节="审核")]
+        m1 = self.model([self.lead("甲", "- 12-07 10:00 工程师 → 项目负责人：交回")] + others, cfg, live=True, fp="fp1", link=link)
+        m2 = self.model([self.lead("甲", "- 12-07 10:00 工程师 → 项目负责人：交回\n- 12-07 21:00 数据运营 → 项目负责人：交回",
+                                   更新时间="2026-12-07 21:00")] + others, cfg, live=True, fp="fp2", link=link)
+        r = 假页面.run_page(self, m1, f"FETCH['/data']={json.dumps(m2, ensure_ascii=False)};"
+                                   "click($('.vbtn[data-v=\"stages\"]'));var c=byText('a.card','甲'),before=c.parentNode.getAttribute('data-k');"
+                                   "(LD.visibilitychange||[]).forEach(function(f){f();});await tick(20);"
+                                   "var now=byText('a.card','甲');return {before:before,same:now===c,after:now.parentNode.getAttribute('data-k'),"
+                                   "n:$$('a.card .ctitle').map(txt).filter(function(t){return t==='甲';}).length};",
+                         fetch={"/fingerprint": "fp2"})["r"]
+        self.assertEqual(r, {"before": "col-项目负责人-开发", "same": True, "after": "col-项目负责人-运营", "n": 1})
 
 
 class ProjectOrderTest(PageBase):
@@ -932,19 +1037,33 @@ class LayoutStateTest(PageBase):
         self.assertEqual(r["pressed"], "stages")
 
     def test_empty_columns_same_width_with_header(self):
-        # 设计稿第 3 版：空岗位列不再收窄，和有卡的列同宽 248，列头照常（头像、岗位名、0），正文一行“没有任务”
+        # 设计稿第 3 版：空岗位列不再收窄，和有卡的列同宽（B53 起 184），列头照常（头像、岗位名、0），正文一行“没有任务”
         r = self.page([self.card("a", 任务="甲", 当前环节="工程师")], "click($('.vbtn[data-v=\"stages\"]'));"
                       "var c=$('.col.e[data-k=\"col-测试\"]');"
                       "return {head:[txt(c.querySelector('.av')),txt(c.querySelector('.cname')),txt(c.querySelector('.ccnt'))],"
                       "body:txt(c.querySelector('.cnone')),cards:c.querySelectorAll('a.card').length,"
-                      "order:$$('.col').map(function(x){return x.getAttribute('data-k').slice(4);})};")
+                      "order:$$('.col').map(function(x){return x.getAttribute('data-role');})};")
         self.assertEqual(r["head"], [build.ROLE_INITIAL["测试"], "测试", "0"])
         self.assertEqual((r["body"], r["cards"]), ("没有任务", 0))
         self.assertEqual(r["order"], list(build.STAGES[:7]))  # 流水线顺序不变，空列也占位
         css = build.CSS
-        self.assertIn(".col{flex:none;width:248px;", css)
+        self.assertIn(".col{flex:none;width:184px;", css)  # B53 设计第 4 版：所有列统一 184
         self.assertNotRegex(css, r"\.col\.e\{[^}]*width")  # 宽屏下空列没有单独的宽度
         self.assertIn(".col.e{display:none}", css)  # < 900 空岗位照旧合成一行
+
+    def test_card_bottom_row_wraps_not_truncates(self):
+        # B53 返工 1：列宽 184 时卡片底行放不下就换行（时间掉到第二行靠右），标记也换行；返工次数、时间、卡住原因都不用省略号截。
+        # 假 DOM 没有排版，真实溢出由浏览器逐卡检查（见 B53 开发说明“返工 1”）；这里锁住样式和结构
+        css = build.CSS
+        self.assertRegex(css, r"\.cmeta\{[^}]*flex-wrap:wrap")
+        self.assertIn(".cmeta .ago{margin-left:auto}", css)
+        self.assertRegex(css, r"\.ago\{white-space:nowrap")
+        self.assertRegex(css, r"\.rw\{[^}]*white-space:nowrap")
+        r = self.page([self.card("a", 任务="甲", 状态="等你决定", 等你决定="选", 返工次数="12", 更新时间="2026-11-01 09:00")],
+                      "click($('.vbtn[data-v=\"stages\"]'));var c=byText('a.card','甲');"
+                      "return {mk:c.querySelector('.mk').className,txt:txt(c.querySelector('.mk')),rw:txt(c.querySelector('.rw')),"
+                      "ago:txt(c.querySelector('.ago')),ell:c.querySelectorAll('.cmeta .ell').length};")
+        self.assertEqual(r, {"mk": "mk w", "txt": "等你决定 · 也卡住", "rw": "返工 12", "ago": "36 天前", "ell": 0})
 
     def test_focus_ring_keyboard_only(self):
         css = build.CSS

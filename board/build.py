@@ -54,6 +54,29 @@ LEAD = LEAD_ROLE[0]
 SECTORS = [(name, [r for r, _ in roles]) for name, roles in SECTOR_ROLES]  # [(板块名, [岗位名…])]，不含项目负责人
 STAGES = [LEAD] + [r for _, roles in SECTORS for r in roles]
 ROLE_INITIAL = dict([LEAD_ROLE] + [pair for _, roles in SECTOR_ROLES for pair in roles])
+
+
+def lead_sector(timeline: list[dict], project_sectors: set[str]) -> str:
+    """项目负责人卡挂在哪个板块（B53，只靠自动推断，不加状态卡字段）。按顺序：
+
+    1. 进展记录（parse_timeline 的结果，新的在前）里从新往旧第一条新写法记录中的非项目负责人岗位：
+       交接先看“交给谁”，不是负责人就用它，否则看“谁交的”；发言看发言岗位。归它所属的板块。
+    2. 没有可用记录：同一项目其他卡（含已完成）的板块只有一个，就归它。
+    3. 还定不了，归第一个板块（开发）。
+    板块只从 SECTOR_ROLES 派生。"""
+    for e in timeline:
+        if e.get("kind") not in ("hand", "say"):
+            continue
+        for role in ((e.get("b"), e.get("a")) if e.get("kind") == "hand" else (e.get("a"),)):
+            sec = sector_of(role or "")
+            if sec and sec != LEAD_SECTOR:
+                return sec
+    known = {s for s in project_sectors if s and s != LEAD_SECTOR}
+    if len(known) == 1:
+        return known.pop()
+    return SECTORS[0][0]
+
+
 # 改名前的旧岗位名 → 现名。旧卡照常识别、按现名显示和归列，不算格式有误（B16）
 LEGACY_STAGES = {"总负责人": "项目负责人"}
 STATUSES = ["待开始", "进行中", "等你决定", "返工中", "已完成"]
@@ -267,7 +290,7 @@ def project_initials(names: list[str]) -> dict[str, str]:
 # 页面脚本只负责显示和局部刷新。模型以 JSON 嵌进页面（服务模式另有 GET /data 返回同一份）。
 
 TIER_SIZE = {"小": 1, "中": 2, "大": 3}
-LEAD_SECTOR = "lead"  # 项目负责人不属于任何板块；详情“板块”一格显示为“协调”
+LEAD_SECTOR = "lead"  # sector_of(项目负责人) 的返回值：岗位本身不属于任何板块；挂哪个板块由 lead_sector 按卡推断（B53）
 
 
 @dataclass
@@ -548,14 +571,20 @@ def board_model(cards: list[Card], bad: list[Card], config: dict, now: datetime,
     missing = sorted(missing, key=lambda m: name_sort_key(m.name))
     projects = project_list(config, cards, {m.name for m in missing})
     initials = project_initials(projects)
+    proj_secs: dict[str, set[str]] = {}  # 项目 → 其他卡（非负责人，含已完成）所在的板块，给 lead_sector 第 2 步用
+    for c in cards:
+        proj_secs.setdefault(c.fields["项目"], set()).add(sector_of(c.fields["当前环节"]))
     tasks = []
     for c in cards:
         t = make_task(c, now, stale_days, initials, link)
+        sec = sector_of(t.r)
+        if sec == LEAD_SECTOR:
+            sec = lead_sector(parse_timeline(split_body(c.text or ""), now), proj_secs.get(t.p, set()))
         tasks.append({
             "k": t.path, "href": t.href, "p": t.p, "n": t.n, "s": t.s, "r": t.r, "st": t.st, "rw": t.rw,
             "ask": t.ask if t.is_wait else "", "u": t.u, "ago": t.ago, "days": t.days, "done": t.done,
             "wait": t.is_wait, "stuck": t.stuck, "reason": t.reason, "stale": not t.done and t.days > stale_days,
-            "sec": sector_of(t.r),
+            "sec": sec,
         })
     problems = []
     for c in bad:
@@ -783,7 +812,7 @@ html,.sc,.dbody,.plist,.wall{overflow-anchor:none}
 .glabel{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--fg3);padding:0 2px}
 .gline{flex:1;height:1px;background:var(--line)}
 .wall{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;align-items:flex-start}
-.col{flex:none;width:248px;min-height:168px;background:var(--col);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:8px;box-sizing:border-box}
+.col{flex:none;width:184px;min-height:168px;background:var(--col);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:8px;box-sizing:border-box}
 .cnone{padding:2px 3px;font-size:12px;color:var(--fg3)}
 .chead{display:flex;align-items:center;gap:6px;padding:2px 3px}
 .cname{font-weight:600;font-size:13px}
@@ -791,11 +820,12 @@ html,.sc,.dbody,.plist,.wall{overflow-anchor:none}
 .gnote{display:none;font-size:12px;color:var(--fg3);padding:0 2px}
 .card{display:flex;flex-direction:column;gap:7px;background:var(--card);border-radius:10px;padding:10px 11px;box-shadow:var(--sh);min-width:0;width:100%;box-sizing:border-box}
 .card:hover{box-shadow:var(--sh-hi)}.card.on{box-shadow:var(--sh-sel)}
-.mk{align-self:flex-start;max-width:100%;font-size:11px;line-height:18px;font-weight:600;padding:0 7px;border-radius:6px;box-sizing:border-box}
+.mk{align-self:flex-start;max-width:100%;overflow-wrap:anywhere;font-size:11px;line-height:18px;font-weight:600;padding:0 7px;border-radius:6px;box-sizing:border-box}
 .mk.w{background:var(--ask-bg);color:var(--ask-ink)}.mk.s{background:var(--red-bg);color:var(--red-ink)}
 .cproj{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--fg3);min-width:0}
 .ctitle{font-size:13px;line-height:1.4;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.cmeta{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--fg3);min-width:0}
+/* B53 返工 1：列宽 184 时底行可能放不下，整行允许换行，更新时间掉到第二行靠右；不截断返工次数和时间 */
+.cmeta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;font-size:11px;color:var(--fg3);min-width:0}.cmeta .ago{margin-left:auto}
 .rw{font-weight:600;color:var(--red-ink);white-space:nowrap}
 .ring{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--blue);box-sizing:border-box;padding:1.5px;flex:none}
 .ring i{display:block;width:100%;height:100%;border-radius:50%;background:conic-gradient(var(--blue) 50%,transparent 0)}
@@ -1022,11 +1052,12 @@ function prep(D){if(D._p)return D._p;var P={ri:{},sec:{},pi:{},open:[],wait:[],s
   D._p=P;return P;}
 function piOf(P,p){if(Object.prototype.hasOwnProperty.call(P.pi,p))return P.pi[p];var c=(p||'?').trim().charAt(0)||'?';return /[a-z]/i.test(c)?c.toUpperCase():c;}
 function ri(P,r){return Object.prototype.hasOwnProperty.call(P.ri,r)?P.ri[r]:(r||'?').charAt(0);}
-// 卡片墙的分组：只显示范围内有未完成卡的板块（一个都没有时按第一个板块）；项目负责人放在第一组最前
-function groupsOf(D,P,scope){var has={},out=[];scope.forEach(function(t){has[P.sec[t.r]]=1;});
-  D.sectors.forEach(function(s){if(has[s[0]])out.push({key:s[0],roles:s[1].slice()});});
-  if(!out.length)out.push({key:D.sectors[0][0],roles:D.sectors[0][1].slice()});
-  out[0].roles.unshift(D.lead);return out;}
+// 卡片墙的分组：只显示范围内有未完成卡的板块（一个都没有时按第一个板块）。t.sec 是卡所在的板块，
+// 项目负责人卡的板块由 Python 推断（B53）。每组最前都有一列项目负责人，只放挂到本组的负责人卡
+function groupsOf(D,P,scope){var has={},out=[];scope.forEach(function(t){has[t.sec]=1;});
+  D.sectors.forEach(function(s){if(has[s[0]])out.push({key:s[0],roles:[D.lead].concat(s[1])});});
+  if(!out.length)out.push({key:D.sectors[0][0],roles:[D.lead].concat(D.sectors[0][1])});
+  return out;}
 function doneOf(P,proj){return proj?P.done.filter(function(t){return t.p===proj;}):P.done;}
 function doneSel(D,P,range,proj){var today=D.now.slice(0,10),all=doneOf(P,proj);
   if(range==='7d')return all.filter(function(t){return t.days<7;});
@@ -1040,7 +1071,7 @@ function roleBadge(P,r){return h('span',{'class':'rrole'},[h('span',{'class':'av
 
 function card(S,P,t,showProj){var on=S.sel===t.k;
   return openA('card fp'+(on?' on':''),'card-'+t.k,t,[
-    (t.wait||t.stuck)?h('span',{'class':'mk ell '+(t.wait?'w':'s')},[t.wait?(t.stuck?'等你决定 · 也卡住':'等你决定'):'卡住 · '+t.reason]):null,
+    (t.wait||t.stuck)?h('span',{'class':'mk '+(t.wait?'w':'s')},[t.wait?(t.stuck?'等你决定 · 也卡住':'等你决定'):'卡住 · '+t.reason]):null,
     showProj?h('span',{'class':'cproj',title:t.p},[h('span',{'class':sqc('sq14',piOf(P,t.p))},[piOf(P,t.p)]),h('span',{'class':'ell'},[t.p])]):null,
     h('span',{'class':'ctitle',title:t.n},[t.n]),
     h('span',{'class':'cmeta'},[ring(t.st),h('span',{'class':'nw'},[t.st]),tier(t.s),t.rw>0?h('span',{'class':'rw'},['返工 '+t.rw]):null,
@@ -1137,10 +1168,12 @@ function wallView(S,D,P,narrow){var proj=S.view==='project'?S.proj:null;
   if(!scope.length){out.push(h('div',{'class':'box'},['没有未完成的任务。']));if(pd)out.push(pd);return out;}
   var gs=groupsOf(D,P,scope),multi=gs.length>1;
   gs.forEach(function(g){var cnt=0,empties=[];
-    var cols=g.roles.map(function(role){var cs=scope.filter(function(t){return t.r===role;}).sort(bySev);cnt+=cs.length;
+    var cols=g.roles.map(function(role){var lead=role===D.lead,ck='col-'+role+(lead?'-'+g.key:''),
+      cs=scope.filter(function(t){return t.r===role&&(!lead||t.sec===g.key);}).sort(bySev);cnt+=cs.length;
       if(!cs.length)empties.push(role);
       // 空列和有卡的列同宽（设计稿第 3 版）：列头照常，正文一行“没有任务”；卡片换进来时列还是同一个节点，落点不变
-      return h('div',{'class':'col'+(cs.length?'':' e'),'data-k':'col-'+role},[h('div',{'class':'chead'},[h('span',{'class':'av l'},[ri(P,role)]),h('span',{'class':'cname ell'},[role]),h('span',{'class':'ccnt','data-num':'col-'+role},[cs.length])]),
+      // 两组各有一列项目负责人，列的 data-k 带上板块名才唯一（负责人卡换组时卡片节点 card-… 不变，照样滑过去）
+      return h('div',{'class':'col'+(cs.length?'':' e'),'data-k':ck,'data-role':role},[h('div',{'class':'chead'},[h('span',{'class':'av l'},[ri(P,role)]),h('span',{'class':'cname ell'},[role]),h('span',{'class':'ccnt','data-num':ck},[cs.length])]),
         cs.length?cs.map(function(t){return card(S,P,t,!proj);}):h('div',{'class':'cnone'},['没有任务'])]);});
     out.push(h('section',{'class':'grp','aria-label':g.key+'板块'},[
       multi?h('div',{'class':'glabel'},[h('span',null,[g.key+'板块']),h('span',{'class':'tn','data-num':'grp-'+g.key},[cnt]),h('span',{'class':'gline'})]):null,
@@ -1169,14 +1202,15 @@ function errorsView(S,D,P){var n=P.errN;
 
 // ---- 详情
 function fcell(label,val,o){o=o||{};return h('div',{'class':'fc'},[h('span',{'class':'k'},[label]),h('span',{'class':'v'+(o.cls?' '+o.cls:'')},[o.icon||null,h('span',{'class':'ell',title:o.title||null},[val])]),o.sub?h('span',{'class':'sub'+(o.subRed?' red':'')},[o.sub]):null]);}
-function fieldsView(P,d){var f=d.fields,fe=d.fieldErr,c=[];
+function fieldsView(P,d,t){var f=d.fields,fe=d.fieldErr,c=[];
   var bad=function(k){return fcell(k,fe[k]==='缺失'?'缺失':f[k],{cls:'red',sub:fe[k]==='缺失'?'':fe[k],subRed:true});};
   c.push(fe['状态']?bad('状态'):fcell('状态',f['状态'],{icon:ring(f['状态'])}));
   c.push(fe['当前环节']?bad('当前环节'):fcell('当前环节',f['当前环节'],{icon:h('span',{'class':'av'},[ri(P,f['当前环节'])])}));
   c.push(fe['档位']?bad('档位'):fcell('档位',f['档位']+'档',{icon:tier(f['档位'])}));
   if(fe['返工次数'])c.push(bad('返工次数'));else{var rw=parseInt(f['返工次数'],10),hot=rw>=2&&!d.done;c.push(fcell('返工次数',rw+' 次',{cls:hot?'red':rw===0?'mute':'',sub:hot?'达到卡住条件':''}));}
   c.push(fe['更新时间']?bad('更新时间'):fcell('更新时间',f['更新时间'].slice(5),{title:f['更新时间'],sub:d.stale?d.ago.replace('天前','天没更新'):d.ago,subRed:d.stale}));
-  var sec=P.sec[f['当前环节']];c.push(fcell('板块',sec==='lead'?'协调':sec||'—'));
+  // 板块：看板上的任务用卡片所在的板块（项目负责人卡是推断出的开发 / 运营，B53）；不在看板上的卡按岗位查
+  var sec=t?t.sec:P.sec[f['当前环节']];c.push(fcell('板块',sec&&sec!=='lead'?sec:'—'));
   return h('div',{'class':'fgrid'},c);}
 function tlView(P,d){var last=null,rows=[];
   d.tl.forEach(function(e){if(e.day!==last){last=e.day;rows.push(h('div',{'class':'tsep'},[h('span',null,[e.day]),h('span',{'class':'gline'})]));}
@@ -1208,7 +1242,7 @@ function detailBody(S,D,P,info){var st=S.det||{},d=st.data;
   if(d.stuck)out.push(h('div',{'class':'dstuck'},[h('span',{'class':'ebang'},['!']),'卡住 · '+d.stuck]));
   if(d.errors.length){var rf=d.kind==='readfail';out.push(h('div',{'class':'derr'},[h('b',null,[h('span',{'class':'ebang'},['!']),rf?'读取失败':'格式有误 '+d.errors.length+' 处']),
     d.errors.map(function(t){return h('span',null,[rf?t.replace(/^读取失败：/,''):t]);})]));}
-  if(d.kind==='ok'){out.push(fieldsView(P,d));out.push(tlView(P,d));}
+  if(d.kind==='ok'){out.push(fieldsView(P,d,P.task[S.sel]));out.push(tlView(P,d));}
   if(d.kind==='raw'&&d.raw.trim())out.push(h('section',{'class':'fsec'},[h('div',{'class':'fsh'},[h('b',null,['文件原文']),h('span',{'class':'c'},['解析不出字段，按原样显示'])]),h('pre',{'class':'raw'},[d.raw])]));
   if(D.mode==='live'&&d.kind!=='readfail')out.push(filesView(d.files||[]));
   out.push(locView(D,d));return out;}
