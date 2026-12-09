@@ -11,8 +11,6 @@ import http.client
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -27,6 +25,11 @@ import serve  # noqa: E402
 
 NOW = datetime(2026, 12, 7, 21, 23)
 FIELDS = {"项目": "Meadow", "任务": "任务", "档位": "中", "当前环节": "工程师", "状态": "进行中", "返工次数": "0", "等你决定": "无", "更新时间": "2026-12-07 10:00"}
+
+
+def model_of(page: str) -> dict:
+    """页面里嵌的数据（B50 起三栏由页面脚本按它画）。"""
+    return json.loads(page.split('<script type="application/json" id="board-data">', 1)[1].split("</script>", 1)[0])
 
 
 def card_text(**over) -> str:
@@ -77,6 +80,14 @@ class ServeBase(unittest.TestCase):
         conn.close()
         return r.status, dict(r.getheaders()), body
 
+    def model(self, path: str = "/") -> dict:
+        return model_of(self.get(path)[2].decode("utf-8"))
+
+    def static_model(self) -> dict:
+        config = build.load_config(self.config_path)
+        cards, missing = build.scan(config, self.config_path)
+        return build.board_model([c for c in cards if not c.errors], [c for c in cards if c.errors], config, NOW, missing)
+
     def static_html(self) -> str:
         config = build.load_config(self.config_path)
         cards, missing = build.scan(config, self.config_path)
@@ -87,30 +98,36 @@ class PageTest(ServeBase):
     def test_listens_on_loopback_only(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 
-    def test_page_same_as_static_except_stamp_links_script(self):
+    def test_page_same_as_static_except_stamp_links_details(self):
+        # 两种模式同一个页面、同一份数据；只差：模式、时间戳文字、指纹、卡片链接写法，静态模式另把详情嵌进去
         status, headers, body = self.get("/")
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Type"], "text/html; charset=utf-8")
-        live = body.decode("utf-8")
-        self.assertIn("更新于 21:23 · 只读 · 自动刷新", live)
-        self.assertNotIn("重新运行脚本刷新", live)
-        self.assertNotIn("file://", live)
-        static = self.static_html()
-        norm_live = re.sub(r'href="/\?card=[^"]*"', 'href="#"', live)
-        norm_live = norm_live.replace("更新于 21:23 · 只读 · 自动刷新", "STAMP")
-        norm_live = re.sub(r"</div><script>\(function\(\)\{\nvar CARDS=.*?</script></body>", "</div></body>", norm_live, flags=re.S)
-        norm_live = norm_live.replace(serve.PANEL_CSS + "</style>", "</style>", 1)
-        norm_static = re.sub(r'href="file://[^"]*"', 'href="#"', static).replace("生成于 2026-12-07 21:23 · 只读 · 重新运行脚本刷新", "STAMP")
-        self.assertEqual(norm_live, norm_static)
+        live_page = body.decode("utf-8")
+        self.assertNotIn("重新运行脚本刷新", live_page)
+        self.assertNotIn("file://", live_page)
+        live, static = model_of(live_page), self.static_model()
+        self.assertEqual((live["mode"], static["mode"]), ("live", "static"))
+        self.assertEqual(live["stamp"], "更新于 21:23 · 只读 · 自动刷新")
+        self.assertEqual(live["fp"], serve.fingerprint(self.config_path))
+        self.assertNotIn("details", live)
+        for m in (live, static):
+            for t in m["tasks"] + m["problems"]:
+                t["href"] = "#"
+        static.pop("details")
+        for k in ("mode", "stamp", "fp"):
+            live.pop(k), static.pop(k)
+        self.assertEqual(live, static)
+        self.assertEqual(live_page.split('id="board-data">', 1)[1].split("</script>", 1)[1], self.static_html().split('id="board-data">', 1)[1].split("</script>", 1)[1])
 
-    def test_theme_set_in_head_before_reload_paints(self):
-        # B26：自动刷新是整页重新加载，主题由 head 里的脚本在画页面前定好，不闪
+    def test_theme_set_in_head_and_no_reload(self):
+        # B26：主题由 head 里的脚本在画页面前定好；B50 起自动刷新是局部更新，页面不再整页重新加载
         live = self.get("/")[2].decode("utf-8")
         head = live.split("</head>", 1)[0]
         self.assertIn(":root[data-theme=\"dark\"]{", head)
         self.assertIn("localStorage.getItem('soloco-board-theme')", head)
-        self.assertIn(".dp{", head)  # 面板样式也在同一张样式表里，用同一套变量
-        self.assertIn("color:var(--fg)", serve.PANEL_CSS)
+        self.assertIn(".det{", head)  # 详情的样式也在同一张样式表里，用同一套变量
+        self.assertNotIn("location.reload", live)
 
     def test_rereads_cards_and_config_each_request(self):
         self.assertNotIn("丙", self.get("/")[2].decode())
@@ -120,9 +137,9 @@ class PageTest(ServeBase):
         other.mkdir(parents=True)
         (other / "状态.md").write_text(card_text(项目="Birch", 任务="丁"), encoding="utf-8")
         self.write_config([{"name": "Meadow", "path": "proj"}, {"name": "Birch", "path": "other"}])
-        page = self.get("/")[2].decode()
-        self.assertIn("丁", page)
-        self.assertIn('title="Birch"', page)
+        m = self.model()
+        self.assertIn("丁", [t["n"] for t in m["tasks"]])
+        self.assertEqual([p["name"] for p in m["projects"]], ["Birch", "Meadow"])
 
     def test_bad_card_does_not_crash(self):
         bad = self.proj / "2026-12-04-A04-坏" / "状态.md"
@@ -164,9 +181,9 @@ class FingerprintTest(ServeBase):
 
     def test_page_embeds_current_fingerprint(self):
         page = self.get("/")[2].decode()
-        self.assertIn(f"var FP='{self.fp()}'", page)
+        self.assertEqual(model_of(page)["fp"], self.fp())
         self.assertIn("document.hidden", page)
-        self.assertIn("30000", page)
+        self.assertIn("setInterval(check,30000)", page)
 
     def test_changes_when_card_edited_added_or_removed(self):
         a = self.fp()
@@ -188,11 +205,44 @@ class FingerprintTest(ServeBase):
         self.assertNotEqual(a, self.fp())
 
 
+class DataTest(ServeBase):
+    """GET /data（B50）：页面局部更新用的数据，和页面里嵌的是同一份。"""
+
+    def data(self) -> dict:
+        status, headers, body = self.get("/data")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        return json.loads(body)
+
+    def test_same_as_page(self):
+        self.assertEqual(self.data(), self.model())
+
+    def test_rereads_and_fingerprint(self):
+        a = self.data()
+        self.write_card("2026-12-03-A03-丙", 任务="丙")
+        b = self.data()
+        self.assertEqual(len(b["tasks"]), len(a["tasks"]) + 1)
+        self.assertNotEqual(a["fp"], b["fp"])
+        self.assertEqual(b["fp"], serve.fingerprint(self.config_path))
+
+    def test_foreign_host_and_no_details(self):
+        self.assertEqual(self.get("/data", host="evil.example")[0], 403)
+        self.assertEqual(self.get("/data", host=f"evil.example:{self.port}")[0], 403)
+        self.assertNotIn("details", self.data())  # 正文不随 /data 出去，只有点开的那张卡走 /detail
+        self.assertNotIn(b"secret", self.get("/data")[2])
+
+    def test_broken_config_is_500(self):
+        self.config_path.write_text("{oops", encoding="utf-8")
+        self.assertEqual(self.get("/data")[0], 500)
+
+
 class CardLinkTest(ServeBase):
     """B17：原文页 /card 去掉；卡片链接改成看板页带 card 参数，加载后自动打开这张卡的面板。"""
 
     def links(self, page: str) -> list[str]:
-        return sorted(set(re.findall(r'href="(/\?card=[^"]*)"', page)))
+        m = model_of(page)
+        return sorted({t["href"] for t in m["tasks"] + m["problems"]})
 
     def test_card_endpoint_removed(self):
         card = self.proj / "2026-12-01-A01-甲" / "状态.md"
@@ -207,18 +257,19 @@ class CardLinkTest(ServeBase):
         links = self.links(page)
         self.assertEqual(len(links), 2)
         for link in links:
-            raw = parse_qs(urlsplit(link.replace("&amp;", "&")).query)["card"]
+            self.assertTrue(link.startswith("/?card="))
+            raw = parse_qs(urlsplit(link).query)["card"]
             self.assertEqual(len(raw), 1)
             self.assertTrue(raw[0].endswith("/状态.md"))
             # 链接本身打开的是看板页；面板数据从 /detail 取，同一个路径能取到
-            status, headers, body = self.get(link.replace("&amp;", "&"))
+            status, headers, body = self.get(link)
             self.assertEqual((status, headers["Content-Type"]), (200, "text/html; charset=utf-8"))
             self.assertEqual(self.get("/detail?path=" + quote(raw[0], safe=""))[0], 200)
 
     def test_error_card_link_uses_same_form(self):
         self.write_card("2026-12-05-A05-错", 档位="中等")
         page = self.get("/")[2].decode()
-        self.assertIn('href="/?card=' + quote(str(self.proj / "2026-12-05-A05-错" / "状态.md"), safe="") + '"', page)
+        self.assertIn("/?card=" + quote(str(self.proj / "2026-12-05-A05-错" / "状态.md"), safe=""), [e["href"] for e in model_of(page)["problems"]])
         self.assertEqual(len(self.links(page)), 3)
 
     def test_card_param_page_same_as_plain_page(self):
@@ -232,13 +283,11 @@ class CardLinkTest(ServeBase):
         self.assertEqual(self.get("/?card=x", host="evil.example")[0], 403)
 
     def test_script_opens_panel_from_param_and_cleans_url(self):
-        js = serve.PANEL_SCRIPT
-        self.assertIn("if(href.indexOf('/?card=')!==0)return null;", js)
+        # 行为在 test_build 的 StaticDetailTest 里用假 DOM 跑过；这里只核对服务模式用的是同一个页面脚本
+        js = build.PAGE_JS
         self.assertIn("new URLSearchParams(location.search).get('card')", js)
-        self.assertIn("history.replaceState(", js)
+        self.assertIn("var want=urlCard();if(want)open(want,null,true);", js)
         self.assertNotIn("pushState", js)  # 不新增历史记录，后退键行为不变
-        self.assertIn("if(want&&!(saved&&saved.path===want))open(want,null,{restore:true});", js)
-        # 关面板时去掉参数
         close = js.split("function close(){", 1)[1].split("\nfunction ", 1)[0]
         self.assertIn("dropUrlCard();", close)
 
@@ -347,8 +396,7 @@ class DetailTest(ServeBase):
             self.assertEqual(d["kind"], "ok")
             self.assertEqual(d["fields"]["当前环节"], "项目负责人")
             self.assertEqual((d["fieldErr"], d["errors"]), ({}, []))
-        page = self.get("/")[2].decode("utf-8")
-        self.assertIn('var RI={"\\u9879\\u76ee\\u8d1f\\u8d23\\u4eba": "\\u9879",', page)  # {"项目负责人": "项", …}
+        self.assertEqual(self.model()["roles"][0][:2], ["项目负责人", "项"])
 
     def test_ops_role_card(self):
         # B34：运营岗位的卡能打开详情面板；头像首字表由 build.ROLE_INITIAL 注入，含运营岗位
@@ -357,11 +405,19 @@ class DetailTest(ServeBase):
         self.assertEqual(d["fields"]["当前环节"], "审核")
         self.assertEqual((d["fieldErr"], d["errors"]), ({}, []))
         self.assertEqual(d["stuck"], "已返工 2 次")
-        page = self.get("/")[2].decode("utf-8")
-        ri = json.loads(re.search(r"var RI=(\{[^}]*\});", page).group(1))
+        ri = {r[0]: r[1] for r in self.model()["roles"]}
         self.assertEqual(ri, build.ROLE_INITIAL)
         self.assertEqual(ri["审核"], "审")
-        self.assertNotIn("__RI__", page)
+
+    def test_timeline_parsed_same_as_static(self):
+        path = self.write_card("2026-12-03-A06-线", 任务="线")
+        path.write_text(card_text(任务="线").replace("正文\n", "- 12-07 09:00 项目负责人 → 工程师：派活\n- 12-07 10:00 测试：返工，<b>不对</b>\n"), encoding="utf-8")
+        d = self.detail(path)
+        self.assertEqual([(e["kind"], e["text"], e["tone"]) for e in d["tl"]], [("say", "返工，<b>不对</b>", "red"), ("hand", "派活", "")])
+        static = self.static_model()["details"][str(path)]
+        self.assertEqual(d["tl"], static["tl"])
+        for k in ("p", "n", "errors", "fields", "fieldErr", "stuck", "done", "ago", "stale", "body", "raw", "kind"):
+            self.assertEqual(d[k], static[k], k)
 
     def test_sibling_files_names_and_mtime_only(self):
         folder = self.proj / "2026-12-01-A01-甲"
@@ -476,30 +532,19 @@ class DetailTest(ServeBase):
 
 
 class PanelPageTest(ServeBase):
-    def test_page_has_panel_and_card_map(self):
-        page = self.get("/")[2].decode()
-        self.assertIn(".dp-dr{", page)
-        self.assertIn("var CARDS=", page)
-        card = self.proj / "2026-12-01-A01-甲" / "状态.md"
-        cards = json.loads(re.search(r"var CARDS=(\{.*?\}),PI=", page).group(1))
-        self.assertEqual(cards[str(card)], ["Meadow", "甲", "2026-12-01-A01-甲/状态.md"])
-
-    def test_card_map_cannot_break_out_of_script(self):
+    def test_card_names_cannot_break_out_of_script(self):
         self.write_card("2026-12-09-A09-坏名", 任务="</script><img src=x onerror=alert(1)>")
         page = self.get("/")[2].decode()
         self.assertNotIn("</script><img", page)
         self.assertIn("\\u003c/script\\u003e", page)
+        self.assertIn("</script><img src=x onerror=alert(1)>", [t["n"] for t in model_of(page)["tasks"]])
 
     def test_body_children_do_not_shrink(self):
-        # 返工 1：正文滚动区是 column flex + overflow:auto，子项（字段格、文件列表）带 overflow:hidden，
-        # 不禁止收缩会被压扁。正文容器必须带 dp-bd，且 .dp-bd 的直接子项 flex-shrink:0
-        self.assertIn(".dp-bd>*{flex-shrink:0}", serve.PANEL_CSS)
-        self.assertIn("{cls:'dp-px dp-bd'}", serve.PANEL_SCRIPT)
-        page = self.get("/")[2].decode()
-        self.assertIn(".dp-bd>*{flex-shrink:0}", page)
+        # 详情正文是 column flex + overflow:auto，子项（字段格、时间线、文件列表）不许被压扁
+        self.assertIn(".dbody>*{flex:none}", build.CSS)
 
     def test_done_card_rework_not_red(self):
-        self.assertIn("hot=rw>=2&&!d.done", serve.PANEL_SCRIPT)
+        self.assertIn("hot=rw>=2&&!d.done", build.CORE_JS)
 
     def test_no_external_resources(self):
         page = self.get("/")[2].decode()
@@ -508,121 +553,12 @@ class PanelPageTest(ServeBase):
         self.assertIsNone(re.search(r"url\(\s*['\"]?https?:", page))
         self.assertNotIn("@import", page)
 
-    def test_static_mode_has_no_panel(self):
-        static = self.static_html()
-        self.assertNotIn("dp-dr", static)
-        self.assertNotIn("/detail", static)
-
-
-class LogTimeTest(unittest.TestCase):
-    """返工 1：进展记录时间列的识别。直接取 PANEL_SCRIPT 里 /*MD-BEGIN*/…/*MD-END*/ 的源码用 node 跑，不另写一份；本机没有 node 时跳过。"""
-
-    def run_js(self, bodies: list[str]) -> list:
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("本机没有 node，跳过前端解析测试")
-        src = serve.PANEL_SCRIPT.split("/*MD-BEGIN*/", 1)[1].split("/*MD-END*/", 1)[0]
-        code = src + "\nprocess.stdout.write(JSON.stringify(" + json.dumps(bodies, ensure_ascii=False) + ".map(function(b){return parseMd(b).filter(function(x){return x.item}).map(function(x){return [x.time,x.full,x.t,x.mark,x.ordered]})})))"
-        out = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout)
-
-    def test_six_forms(self):
-        got = self.run_js([
-            "- 12-08 01:19：甲", "- 12-08：乙", "- 来源：丙", "- 2026-12-08：丁", "- 2026-12-08 09:00：戊", "1. 己",
-        ])
-        self.assertEqual([g[0] for g in got], [
-            ["12-08 01:19", "12-08 01:19", "甲", "•", False],
-            ["12-08", "12-08", "乙", "•", False],
-            ["", "", "来源：丙", "•", False],
-            ["12-08", "2026-12-08", "丁", "•", False],
-            ["12-08 09:00", "2026-12-08 09:00", "戊", "•", False],
-            ["", "", "己", "1.", True],
-        ])
-
-    def test_colon_variants(self):
-        got = self.run_js(["- 12-08 01:19 ： 甲\n- 12-08:乙\n- 2026-12-08  09:00 : 丙"])[0]
-        self.assertEqual([(g[0], g[2]) for g in got], [("12-08 01:19", "甲"), ("12-08", "乙"), ("12-08 09:00", "丙")])
-
-    def test_not_time(self):
-        got = self.run_js(["- 12-08 开会\n- 13-45：甲\n- 99-99：乙\n- 12-00：丙\n- 12-08 25:00：丁\n- 2026-13-01：戊\n- 12-8：己"])[0]
-        self.assertEqual([g[0] for g in got], [""] * 7)
-        self.assertEqual(got[0][2], "12-08 开会")
-        self.assertEqual(got[1][2], "13-45：甲")
-
-    def test_day_by_month(self):
-        # B12：日期按月份校验；不带年份的 02-29 放行，带年份按闰年判断
-        ok = ["02-29", "2028-02-29", "2000-02-29", "01-31", "12-31", "04-30", "2027-02-28"]
-        bad = ["2027-02-29", "1900-02-29", "02-30", "04-31", "06-31", "09-31", "11-31", "02-31", "01-32"]
-        got = self.run_js(["\n".join("- " + x + "：甲" for x in ok + bad)])[0]
-        self.assertEqual([g[1] for g in got[:len(ok)]], ok)
-        self.assertEqual([g[0] for g in got[len(ok):]], [""] * len(bad))
-        self.assertEqual(got[len(ok)][2], "2027-02-29：甲")
-
-    def test_day_by_month_with_clock(self):
-        got = self.run_js(["- 02-29 23:59：甲\n- 04-31 09:00：乙\n- 2028-02-29 00:00：丙"])[0]
-        self.assertEqual([g[0] for g in got], ["02-29 23:59", "", "02-29 00:00"])
-
-    def test_mixed_and_none(self):
-        mixed, none = self.run_js(["- 来源：kk\n- 12-08 01:19：派活\n1. 第一步", "- 普通文字\n1. 第一步\n2. 第二步"])
-        self.assertEqual([g[0] for g in mixed], ["", "12-08 01:19", ""])
-        self.assertEqual([g[0] for g in none], ["", "", ""])
-        self.assertEqual([g[3] for g in none], ["•", "1.", "2."])
-
-    def test_layout_rules_in_script(self):
-        # 有时间：84px 时间列、没时间的格留空；全无时间：不要时间列
-        self.assertIn("var timed=blocks.some(function(b){return b.item&&b.time;});", serve.PANEL_SCRIPT)
-        self.assertIn("(timed?'84px':'auto')", serve.PANEL_SCRIPT)
-        self.assertIn("(timed&&b.ordered?[b.mark+' ']:[])", serve.PANEL_SCRIPT)
-        # B12：全无时间时圆点 / 序号放进同宽一列，右对齐、等宽数字，列宽按最长序号定、至少 3ch
-        self.assertIn("var markW=blocks.reduce(function(w,b){return b.item?Math.max(w,b.mark.length):w;},3)+'ch';", serve.PANEL_SCRIPT)
-        self.assertIn("'display:block;width:'+markW+';text-align:right;", serve.PANEL_SCRIPT)
-
-
-class PanelCloseScrollTest(unittest.TestCase):
-    """B48：从 ?card= 打开面板后按 Esc（或点关闭）页面不跳。直接取 PANEL_SCRIPT 里 close() 的源码用 node 跑；本机没有 node 时跳过。"""
-
-    # 假页面：已滚到 300；卡片链接在页面下方，普通 focus() 会把页面滚到 2000，focus({preventScroll:true}) 不滚。
-    HARNESS = r"""
-var win={scrollX:0,scrollY:300},window=win,log=[];
-function link(p,vis){return {_p:p,offsetParent:vis?{}:null,focus:function(o){log.push(['focus',this._p,!!(o&&o.preventScroll)]);
-  if(!(o&&o.preventScroll)||OLD)win.scrollY=2000;}};}
-var links=[link('/a/状态.md',true),link('/b/状态.md',false),link('/b/状态.md',true)];
-var main={offsetParent:{},setAttribute:function(k,v){log.push(['attr',k,v]);},focus:links[0].focus};main._p='main';
-win.scrollTo=function(x,y){log.push(['scrollTo',x,y]);win.scrollX=x;win.scrollY=y;};
-var document={contains:function(){return true;},querySelectorAll:function(q){return q==='main'?[main]:links;}};
-var st={path:PATH,opener:null},seq=0,t150=0,ctl=null,board=null,DK='k',root={hidden:false,classList:{remove:function(){}}},dr={textContent:'x'};
-var sessionStorage={removeItem:function(){}};function dropUrlCard(){}function cardPath(a){return a._p;}
-eval(CLOSE);close();
-console.log(JSON.stringify({y:win.scrollY,log:log}));
-"""
-
-    def run_js(self, path: str, old: bool = False) -> dict:
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("本机没有 node，跳过前端脚本测试")
-        m = re.search(r"\nfunction close\(\)\{.*?\n\}\n", serve.PANEL_SCRIPT, re.S)
-        self.assertIsNotNone(m)
-        code = f"var CLOSE={json.dumps(m.group(0))},PATH={json.dumps(path)},OLD={json.dumps(old)};" + self.HARNESS
-        r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return json.loads(r.stdout)
-
-    def test_focus_back_to_link_without_scroll(self):
-        out = self.run_js("/b/状态.md")
-        self.assertEqual(out["log"], [["focus", "/b/状态.md", True]])  # 跳过不可见的那份，焦点回到可见链接，不滚动
-        self.assertEqual(out["y"], 300)
-
-    def test_main_fallback_without_scroll(self):
-        out = self.run_js("/gone/状态.md")
-        self.assertEqual(out["log"], [["attr", "tabindex", "-1"], ["focus", "main", True]])
-        self.assertEqual(out["y"], 300)
-
-    def test_scroll_restored_if_focus_still_scrolls(self):
-        # 不认 preventScroll 的旧浏览器：focus 还是滚了，就滚回关面板前的位置
-        out = self.run_js("/b/状态.md", old=True)
-        self.assertEqual(out["log"][-1], ["scrollTo", 0, 300])
-        self.assertEqual(out["y"], 300)
+    def test_static_mode_reads_no_server(self):
+        # 静态模式：详情从页面里嵌的数据取，不发请求、不轮询（页面脚本按 mode 分支）
+        self.assertEqual(model_of(self.static_html())["mode"], "static")
+        self.assertIn("var D=JSON.parse(document.getElementById('board-data').textContent),LIVE=D.mode==='live'", build.PAGE_JS)
+        self.assertIn("function loadDetail(path,refresh){if(!LIVE)return;", build.PAGE_JS)
+        self.assertIn("if(LIVE){var busy=false", build.PAGE_JS)
 
 
 class ArgsTest(unittest.TestCase):
@@ -639,7 +575,7 @@ class StaticUnchangedTest(unittest.TestCase):
     def test_render_defaults_are_static_mode(self):
         out = build.render([], [], {"stale_days": 3, "projects": []}, NOW, [])
         self.assertIn("生成于 2026-12-07 21:23 · 只读 · 重新运行脚本刷新", out)
-        self.assertEqual(out.count("<script>"), 2)  # head 里的主题脚本 + body 开头的选择脚本（B26）
+        self.assertEqual(out.count("<script>"), 2)  # head 里的主题脚本 + 页面脚本（数据另在 type="application/json" 里）
 
     def test_favicon_inline_in_both_modes(self):
         out = build.render([], [], {"stale_days": 3, "projects": []}, NOW, [])

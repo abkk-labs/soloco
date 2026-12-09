@@ -1,0 +1,101 @@
+{
+  "stale_days": 3,
+  "projects": [
+    {
+      "name": "Meadow",
+      "path": "Meadow"
+    },
+    {
+      "name": "Birch 数据中台二期 · 指标治理与口径统一",
+      "path": "Birch 数据中台二期 · 指标治理与口径统一"
+    },
+    {
+      "name": "Summit",
+      "path": "Summit"
+    },
+    {
+      "name": "Driftwood",
+      "path": "Driftwood"
+    },
+    {
+      "name": "Marble 会员增长 · 冬季拉新与老客召回联合活动",
+      "path": "Marble 会员增长 · 冬季拉新与老客召回联合活动"
+    },
+    {
+      "name": "Meadow 官网",
+      "path": "Meadow 官网"
+    },
+    {
+      "name": "Summit 社区",
+      "path": "Summit 社区"
+    },
+    {
+      "name": "Meadow Birch",
+      "path": "Meadow Birch"
+    },
+    {
+      "name": "Meadow Summit",
+      "path": "Meadow Summit"
+    },
+    {
+      "name": "Meadow Driftwood",
+      "path": "Meadow Driftwood"
+    },
+    {
+      "name": "Meadow Marble",
+      "path": "Meadow Marble"
+    },
+    {
+      "name": "Birch Meadow",
+      "path": "Birch Meadow"
+    },
+    {
+      "name": "Birch Summit",
+      "path": "Birch Summit"
+    },
+    {
+      "name": "Birch Driftwood",
+      "path": "Birch Driftwood"
+    },
+    {
+      "name": "Birch Marble",
+      "path": "Birch Marble"
+    },
+    {
+      "name": "Summit Meadow",
+      "path": "Summit Meadow"
+    },
+    {
+      "name": "Summit Birch",
+      "path": "Summit Birch"
+    },
+    {
+      "name": "Summit Driftwood",
+      "path": "Summit Driftwood"
+    },
+    {
+      "name": "Summit Marble",
+      "path": "Summit Marble"
+    },
+    {
+      "name": "Driftwood Meadow",
+      "path": "Driftwood Meadow"
+    },
+    {
+      "name": "Driftwood Birch",
+      "path": "Driftwood Birch"
+    },
+    {
+      "name": "Driftwood Summit",
+      "path": "Driftwood Summit"
+    },
+    {
+      "name": "Driftwood Marble",
+      "path": "Driftwood Marble"
+    },
+    {
+      "name": "Marble Meadow",
+      "path": "Marble Meadow"
+    }
+  ]
+}

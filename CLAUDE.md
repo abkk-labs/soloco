@@ -27,7 +27,7 @@
 | `.claude-plugin/` | Claude Code 插件清单（B30）：`marketplace.json` 和 `plugin.json`，本仓库既是插件目录也是插件本身（`source: "./"`），`skills` 列出全部 12 个 `./soloco-*`（`test_plugin.py` 核对它和磁盘目录、岗位名单一一对应，加岗位要三处一起改）；名字都是 `soloco`，作者只写组织名；从 0.2.0 起写 `version`（B36），用户只认这个字符串更新。装上后技能名带前缀 `soloco:soloco-<岗位>`；插件装的员工在缓存里，升级整份替换，不能放 `本地踩坑清单.md`；和链接方式同时装会出现两份。`claude plugin validate .` 应通过（允许“没写 version”“CLAUDE.md 不作为上下文”两类警告） |
 | `安装说明.md` | 写给 AI 照着执行的安装步骤（README“最快上手”那句话指向它）；命令和参数以 `scripts/link-skills.sh`、`scripts/link-skills.ps1`、`board/build.py`、`board/serve.py`、`board/自启动/` 下的安装和卸载脚本（`.sh`、`.ps1`）为准，这些脚本的参数改了要同步改它；“Windows 分支”是 Windows 的完整步骤；开头“先选装法”分 Claude Code 插件和链接两条路（B30）；最后的“手动安装”“进度看板”“只用看板，不装员工”三节写给自己动手的人（B25 从 README 下沉过来，README 对应小节只留一句和链接） |
 | `board/` | 进度看板：`build.py`、`serve.py`、`自启动/`、`测试/`、`示例/` |
-| `assets/` | README 首屏用的字标（`soloco-wordmark-light.svg` 浅色主题、`soloco-wordmark-dark.svg` 深色主题）和看板截图 `board-screenshot.png`（示例数据）；来源是 B24 官网设计。看板界面改了要重截：把 `board/build.py` 和 `board/示例/` 复制到临时目录，写一个只列示例目录的 `config.json`，运行 `python3 -B build.py --config config.json --now "2026-12-08 10:00"`，再用无头 Chrome 打开临时目录里生成的 `看板.html`，加 `--force-device-scale-factor=2 --window-size=1200,790 --screenshot=…` 截图（2400×1580，截到“已完成”区为止，不截“格式有误”区） |
+| `assets/` | README 首屏用的字标（`soloco-wordmark-light.svg` 浅色主题、`soloco-wordmark-dark.svg` 深色主题）和看板截图 `board-screenshot.png`（示例数据）；来源是 B24 官网设计。看板界面改了要重截：把 `board/build.py` 和 `board/示例/` 复制到临时目录，写一个只列示例目录的 `config.json`，运行 `python3 -B build.py --config config.json --now "2026-12-08 10:00"`，再用无头 Chrome 打开临时目录里生成的 `看板.html`，加 `--force-device-scale-factor=2 --window-size=1200,790 --screenshot=…` 截图（2400×1580，截“按环节”视图，浅色，不开详情；B50 起） |
 
 `scripts/link-skills.sh`（出处：脚本头部注释）：
 
@@ -86,20 +86,26 @@ python3 board/serve.py --config <路径>  # 同 build.py
 - 接口：
   - `GET /`：看板页面。每次请求都重读配置和全部状态卡，改配置不用重启。
   - `GET /?card=<编码后的状态卡路径>`：看板页面，加载后自动打开这张卡的详情面板。服务模式下卡片和“格式有误”行的链接都指向这里：普通点击在当前页开面板，地址栏不变；Cmd / Ctrl / Shift / Alt / 中键点击在新标签页打开看板并直接弹出面板。关面板时用 `history.replaceState` 去掉参数，刷新不会再弹出。原文页 `/card` 已在 B17 去掉，请求返回 404。
-  - `GET /fingerprint`：状态卡指纹（纯文本）。页面在前台时每 30 秒问一次，变了才重新加载。
+  - `GET /fingerprint`：状态卡指纹（纯文本）。页面在前台时每 30 秒问一次，变了才取 `/data` 局部更新，不整页重载（B50）。
+  - `GET /data`：看板数据（JSON，和静态页嵌入的是同一份模型，不含卡片正文）。只读，Host 检查同其他接口（B50）。
   - `GET /detail?path=…`：点卡片打开的详情面板要的数据（JSON：字段、卡住原因、格式错误、正文、同目录文件的名字和修改时间，不含文件内容）。只放行配置里项目目录下、文件名为 `状态.md` 的文件，路径先规范化再判断，其余一律 404。
 - 安全：Host 头不是 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求一律 403（防 DNS 重绑定）。原因：服务能读本机项目目录，不能让别的网页借浏览器读到。
 - Windows 上 `/detail` 先做纯字符串检查（`windows_raw_ok`）再碰文件系统：只放行盘符绝对路径，以及字面上在配置的 UNC 项目目录里的 UNC 路径；`\\?\`、`\\.\`、`\??\`、无盘符的 `\foo`、其他 UNC 一律 404。原因：对 UNC 路径做 `realpath` 会去连那台主机，可能把 Windows 登录凭据的哈希发出去。
 
 ### 深浅主题（出处：`board/build.py` 的 `THEME_LIGHT`、`THEME_DARK`、`THEME_CSS`，B26）
 
-默认浅色，不看系统设置（B27）；页头右上角的半圆按钮手动切换，选择存在浏览器 `localStorage` 的 `soloco-board-theme`（只存 `light` / `dark`）。主题由 `<head>` 里的脚本在画页面前定好，服务模式每 30 秒自动重载不闪。页面颜色一律写 `var(--名字)`，新加颜色两套都要给值（`test_every_var_defined`、`test_no_hardcoded_colors_left` 会查）。
+默认浅色，不看系统设置（B27）；手动切换（宽屏在左栏底部，窄屏在顶部，B50），选择存在浏览器 `localStorage` 的 `soloco-board-theme`（只存 `light` / `dark`）。主题由 `<head>` 里的脚本在画页面前定好，服务模式每 30 秒自动重载不闪。页面颜色一律写 `var(--名字)`，新加颜色两套都要给值（`test_every_var_defined`、`test_no_hardcoded_colors_left` 会查）。
 
-### 项目栏和列对齐（出处：`board/build.py` 的页头样式、`jump()` 和项目栏脚本，B46、B48）
+### 页面布局（出处：`board/build.py` 的 `board_model`、`parse_timeline`、`detail_data` 和页面脚本，B50）
 
-宽度 ≥ 900 时页头只有“项目”那一行滚动时固定在顶部（实底，页顶外观和以前一样），页内跳转会让出它的高度；< 900 不固定。项目筛选只在页头一处，已完成区跟着筛。列表行的项目列宽屏定宽 140px，长名字省略。
+Python 只算数据（卡住、等你决定、格式有误的判断都在 Python），转成 JSON 嵌进页面，页面脚本用 `textContent` 画出来（不用 `innerHTML`）；静态页和服务模式同一套脚本，页面要开 JavaScript。
 
-项目栏只占一行（B48）：“全部”固定在最左，放不下时出 ‹ › 按钮一次翻一屏（到头变灰），按钮宽度上限 160px、名字省略但计数完整，截断的名字悬停时出提示、鼠标移开就消失，键盘聚焦时也出（B49），选中和聚焦的项目自动滚进可视区，触屏和触控板照常横滑；手机也一样。宽屏下“等你决定”“卡住”“已完成”三区的项目、岗位、时间列在同一竖线上（已完成行有岗位列，取收尾的岗位；≥ 1600 并排时已完成对齐右栏）。关详情面板不滚动页面。
+- **≥ 1200 三栏**：左栏 248（视图：总览 / 按环节 / 已完成；项目竖排，带等你决定、卡住、未完成数，可展开看进行中的任务；底部格式有误入口和深浅切换），中间（总览是四个数字加等你决定、卡住两张清单；按环节和选中项目时是按岗位分列的卡片墙，列宽 248，空列收成 40，两个板块都有卡时分组，按当前范围算），右栏详情 400 常驻（打开时把选中卡所在列滚进可视区）。900–1199 左栏收成首字、详情覆盖式；< 900 单栏，项目横排一行、‹ › 翻页、按钮限宽 160、截断名字悬停或键盘聚焦出提示（B48、B49）。
+- **已完成**：左栏“已完成”是全局视图；选中项目时标题下“已完成 N”可点，列出这个项目的已完成任务（范围：最近 10 条 / 7 天 / 今天）。
+- **接力时间线**：详情里按 `soloco-lead/参考/状态卡模板.md` 的“进展记录”写法解析，交接（`- MM-DD HH:MM 岗位A → 岗位B：内容`）显示成弱化单行，发言（`- MM-DD HH:MM 岗位：内容`）显示成小卡片；旧写法和认不出的行照常显示，不报错。最新在上、按天分组，认不出时间的行统一在最底“未注明时间”；不带年份的日期按今年拼完整日期，晚于明天才退一年。
+- **局部刷新**：按 `data-k` 原地更新，卡片换列是同一个节点滑过去（280ms），新记录淡入，滚动、展开、选中、已完成范围保留；系统开了减少动态效果时没有动画。
+- 鼠标点击不出焦点环，只有键盘（`:focus-visible`）才出；Esc 关详情页面不跳。
+- 静态页把每张卡的正文和本机完整路径嵌进 `看板.html`（这个文件不进仓库）。
 
 ### 配置分工（出处：`board/build.py` 的 `CONFIG_PATH`、`CONFIG_LOCAL_PATH` 和文件头注释，`.gitignore`）
 
@@ -114,7 +120,7 @@ python3 board/serve.py --config <路径>  # 同 build.py
 - 返工次数 ≥ 2；
 - **超过** `stale_days` 天没更新（默认 3）。天数按整天向下取整，正好 3 天不算，满 4 个整天才算。
 
-岗位按板块定义在 `build.py` 的 `SECTOR_ROLES` 一处（`STAGES`、`ROLE_INITIAL` 由它派生，服务模式面板的头像首字也由它注入）：项目负责人共用，开发 6 位、运营 5 位，共 12 个，“当前环节”写其中之一（旧名“总负责人”兼容）。“按环节”网格只显示有卡的板块：只有开发卡或没卡时和 B34 之前完全一样；两个板块都有卡时分“开发”“运营”两组，项目负责人列只在第一组出现（B34）。
+岗位按板块定义在 `build.py` 的 `SECTOR_ROLES` 一处（`STAGES`、`ROLE_INITIAL` 由它派生，服务模式面板的头像首字也由它注入）：项目负责人共用，开发 6 位、运营 5 位，共 12 个，“当前环节”写其中之一（旧名“总负责人”兼容）。卡片墙只显示有卡的板块；两个板块都有卡时分“开发”“运营”两组，项目负责人列只在第一组最前（B34；B50 起按当前选的范围算）。
 
 状态卡字段和取值见 `soloco-lead/参考/状态卡模板.md`，写错的卡会列进“格式有误”。状态为“已完成”的卡不检查“当前环节”（非空即可，B29）。
 
@@ -162,8 +168,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/卸载.ps1  
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 197 个测试（`test_build.py` 90 个、`test_serve.py` 53 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 7 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应，`plugin.json` 有 `version` 且等于 `更新记录.md` 最上面的版本号；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 24 个——解析进展记录时间 6 个、页内跳转 5 个、主题切换 3 个、项目栏翻页 5 个、长名提示 2 个、关面板不滚动 3 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
-- 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded,mixed}/`（`mixed` 同时有开发和运营卡，B34），不要手改，改了生成脚本就重新生成。
+- 207 个测试（`test_build.py` 106 个、`test_serve.py` 47 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 7 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应，`plugin.json` 有 `version` 且等于 `更新记录.md` 最上面的版本号；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；页面脚本的测试用 `board/测试/假页面.py`（最小假 DOM）交给 node 跑，本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded,mixed,layered,many}/`（`mixed` 同时有开发和运营卡，B34；`layered` 带新写法进展记录、`many` 有 20 个以上项目，B50），不要手改，改了生成脚本就重新生成。
 
 ## 不进仓库的文件（出处：`.gitignore` 注释）
 

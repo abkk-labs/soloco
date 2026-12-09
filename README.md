@@ -32,7 +32,7 @@ SoloCo 让 AI 一次只干一件事，干完交回来给你验收。你开一个
 </p>
 
 <p align="center">
-  <img alt="SoloCo 进度看板：等你决定、卡住、按环节排列的七位员工（示例数据）" src="assets/board-screenshot.png" width="880">
+  <img alt="SoloCo 进度看板：左栏是总览、按环节、已完成三个视图和项目列表，中间按环节把任务卡片排成几列，卡片上标着等你决定或卡住（示例数据）" src="assets/board-screenshot.png" width="880">
 </p>
 
 ## 最快上手

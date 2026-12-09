@@ -2,7 +2,8 @@
 
     python3 -m unittest discover -s board/测试 -v
 
-不写 board/看板.html：直接调用 render()，状态卡放在临时目录。
+不写 board/看板.html：直接调用 render() / board_model()，状态卡放在临时目录。
+页面脚本（B50 起三栏都由脚本画）用 node + 假 DOM 跑，见 假页面.py；本机没有 node 时这部分跳过。
 """
 
 from __future__ import annotations
@@ -17,9 +18,11 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import build  # noqa: E402
+import 假页面  # noqa: E402
 
 NOW = datetime(2026, 12, 7, 21, 23)
 FIELDS = {"项目": "Meadow", "任务": "任务", "档位": "中", "当前环节": "工程师", "状态": "进行中", "返工次数": "0", "等你决定": "无", "更新时间": "2026-12-07 10:00"}
@@ -101,34 +104,63 @@ class ValidationTest(Base):
         self.assertEqual(build.stuck_reasons(self.card("h", 更新时间="2026-12-04 21:23", 返工次数="2"), NOW, 3), ["已返工 2 次"])
 
 
-class RenderTest(Base):
+def model_of(page: str) -> dict:
+    """从生成的页面里取出嵌进去的数据。"""
+    raw = page.split('<script type="application/json" id="board-data">', 1)[1].split("</script>", 1)[0]
+    return json.loads(raw)
+
+
+class PageBase(Base):
+    """B50：页面由脚本按数据画，测试分两层：board_model 的数据，和用 node + 假 DOM 跑出来的页面。"""
+
+    def model(self, cards, config=None, missing=(), now=NOW, **kw):
+        config = config or {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}]}
+        good = [c for c in cards if not c.errors]
+        bad = [c for c in cards if c.errors]
+        return build.board_model(good, bad, config, now, list(missing), **kw)
+
+    def page(self, cards, steps, config=None, missing=(), **kw):
+        return 假页面.run_page(self, self.model(cards, config, missing), steps, **kw)["r"]
+
+
+class RenderTest(PageBase):
     def test_escape_and_no_external(self):
         evil = '<img src=x onerror=alert(1)>"\''
         out = self.render([self.card("a", 任务=evil, 项目=evil, 状态="等你决定", 等你决定=evil)])
         self.assertNotIn("<img", out)
-        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", out)
+        self.assertIn("\\u003cimg src=x onerror=alert(1)\\u003e", out)
         self.assertIsNone(re.search(r"https?://", out))
+        self.assertNotIn("innerHTML", out)  # 所有文字都走 textContent / 文本节点
+        # 页面上它只是文字
+        r = self.page([self.card("a", 任务=evil, 项目=evil, 状态="等你决定", 等你决定=evil)],
+                      "return {img:document.querySelectorAll('img').length,name:txt($('.rname')),ask:txt($('.ask'))};")
+        self.assertEqual(r, {"img": 0, "name": evil, "ask": evil})
 
     def test_project_names_in_script_are_safe(self):
         out = self.render([self.card("a", 项目="</script><b>x")])
-        script = out.split("</head>", 1)[1].split("<script>", 1)[1].split("</script>", 1)[0]  # body 开头的脚本
-        self.assertNotIn("</script", script)
-        self.assertIn("\\u003c/script\\u003e", script)
+        data = out.split('id="board-data">', 1)[1].split("</script>", 1)[0]
+        self.assertNotIn("<", data)
+        self.assertIn("\\u003c/script\\u003e", data)
+        self.assertEqual(build.json_for_script("a\u2028b\u2029"), '"a\\u2028b\\u2029"')
+        self.assertEqual(model_of(out)["tasks"][0]["p"], "</script><b>x")
 
     def test_localstorage_only_three_choices(self):
         out = self.render([self.card("a")])
-        script = out.split("</head>", 1)[1].split("<script>", 1)[1].split("</script>", 1)[0]
-        # 两处写入：三项选择存在 soloco-board，主题单独存在 soloco-board-theme（B26）
+        script = out.split('id="board-data">', 1)[1].split("<script>", 1)[1]
+        # 两处写入：视图 / 项目 / 已完成范围存在 soloco-board，主题单独存在 soloco-board-theme（B26）
         self.assertEqual(script.count("localStorage.setItem"), 2)
         self.assertEqual(script.count("localStorage.setItem(K,"), 1)
-        self.assertIn("localStorage.setItem('soloco-board-theme',nx)", script)
-        self.assertIn("{view:b.getAttribute('data-view'),project:", script)
-        self.assertIn("range:b.getAttribute('data-range')}", script)
+        self.assertIn("localStorage.setItem('soloco-board-theme',t)", script)
+        r = 假页面.run_page(self, self.model([self.card("a"), self.card("b", 状态="已完成")]),
+                         "click($('.vbtn[data-v=\"done\"]'));click($('[data-act=\"range\"][data-r=\"7d\"]'));"
+                         "click($('.psel[data-p=\"Meadow\"]'));return null;")
+        self.assertEqual(set(r["store"]), {"soloco-board"})
+        self.assertEqual(json.loads(r["store"]["soloco-board"]), {"view": "overview", "project": "Meadow", "range": "7d"})
 
-    def test_waiting_counts_in_lead_column(self):
-        out = self.render([self.card("a", 状态="等你决定", 当前环节="设计师", 等你决定="选 A 还是 B")])
-        self.assertIn("含等你决定 1（停在各环节）", out)
-        self.assertIn(">设计师</span></a>", out)  # 引用行右侧写原环节
+    def test_waiting_row_shows_role_and_ask(self):
+        r = self.page([self.card("a", 状态="等你决定", 当前环节="设计师", 等你决定="选 A 还是 B")],
+                      "var row=$('#sec-wait a.row');return {role:txt(row.querySelector('.rrole')),ask:txt(row.querySelector('.ask'))};")
+        self.assertEqual(r, {"role": "设设计师", "ask": "选 A 还是 B"})  # 首字头像 + 岗位名
 
     def test_stats_match_terminal_definition(self):
         cards = [
@@ -136,20 +168,22 @@ class RenderTest(Base):
             self.card("b", 返工次数="2"),                     # 卡住
             self.card("c", 状态="已完成"),
         ]
-        out = self.render(cards)
-        main = out.split('data-p="p0"', 1)[1].split("</main>", 1)[0]
-        nums = re.findall(r"letter-spacing:-\.01em;[^>]*>(\d+)</span>", main)
-        self.assertEqual(nums[:4], ["1", "1", "2", "1"])
-        self.assertIn("也卡住：<span>已返工 3 次</span>", main)
+        r = self.page(cards, "return {n:$$('.stat .n').map(txt),reason:txt($('#sec-wait .reason')),stuck:$$('#sec-stuck a.row').length,"
+                             "side:$$('.vbtn[data-v=\"overview\"] .pill').map(txt)};")
+        self.assertEqual(r["n"], ["1", "1", "2", "1"])
+        self.assertEqual(r["reason"], "也卡住：已返工 3 次")
+        self.assertEqual(r["stuck"], 1)
+        self.assertEqual(r["side"], ["1", "1"])
 
     def test_missing_project(self):
-        out = self.render([self.card("a")], missing=[build.Missing("官网", "/nope/官网")])
-        self.assertIn("找不到路径：/nope/官网", out)
-        self.assertIn("项目「<span>官网</span>」的目录不存在", out)
-        self.assertIn("disabled", out)
+        r = self.page([self.card("a")], "var b=byText('.psel','官网');click($('.errbtn'));"
+                      "return {dis:b.disabled,title:b.getAttribute('title'),err:txt($('.erow.miss'))};", missing=[build.Missing("官网", "/nope/官网")])
+        self.assertEqual(r["title"], "找不到路径：/nope/官网")
+        self.assertTrue(r["dis"])
+        self.assertEqual(r["err"], "找不到路径/nope/官网项目「官网」的目录不存在，检查配置里的路径")
 
 
-class LegacyStageTest(Base):
+class LegacyStageTest(PageBase):
     """B16：旧岗位名“总负责人”照常识别，按“项目负责人”显示和归列。"""
 
     def test_old_name_is_valid_and_normalized(self):
@@ -161,24 +195,20 @@ class LegacyStageTest(Base):
 
     def test_old_and_new_land_in_same_column(self):
         cards = [self.card("a", 任务="旧卡", 当前环节="总负责人"), self.card("b", 任务="新卡", 当前环节="项目负责人")]
-        tasks = [build.make_task(c, NOW, 3, {}) for c in cards]
-        cols = build.build_columns(tasks, {"wait": "w", "stuck": "s"})
-        self.assertEqual(cols[0].role, "项目负责人")
-        self.assertEqual(sorted(t.n for t in cols[0].reg), ["新卡", "旧卡"])
-        self.assertEqual(sum(c.count for c in cols), 2)
-        out = self.render(cards)
-        self.assertNotIn("总负责人", out)
-        self.assertIn("等你决定计入项目负责人", out)
-        self.assertIn(">项</span>", out)  # 列头头像
+        self.assertEqual({t["r"] for t in self.model(cards)["tasks"]}, {"项目负责人"})
+        r = self.page(cards, "click($('.vbtn[data-v=\"stages\"]'));var c=$('.col[data-k=\"col-项目负责人\"]');"
+                             "return {n:c.querySelectorAll('a.card .ctitle').map(txt).sort(),cnt:txt(c.querySelector('.ccnt')),"
+                             "av:txt(c.querySelector('.av')),all:document.body.textContent.indexOf('总负责人')};")
+        self.assertEqual(r, {"n": ["新卡", "旧卡"], "cnt": "2", "av": "项", "all": -1})
+        self.assertNotIn("总负责人", self.render(cards))
 
     def test_old_name_waiting_shows_new_name(self):
-        out = self.render([self.card("a", 当前环节="总负责人", 状态="等你决定", 等你决定="选 A 还是 B")])
-        self.assertIn("含等你决定 1（停在各环节）", out)
-        self.assertNotIn("总负责人", out)
-        self.assertIn(">项</span>项目负责人</span>", out)  # 等你决定行的岗位徽标
+        r = self.page([self.card("a", 当前环节="总负责人", 状态="等你决定", 等你决定="选 A 还是 B")],
+                      "return txt($('#sec-wait .rrole'));")
+        self.assertEqual(r, "项项目负责人")
 
 
-class DoneStageTest(Base):
+class DoneStageTest(PageBase):
     """B29：状态为“已完成”时，当前环节写什么都放行；未完成或状态写错时照旧校验。"""
 
     def test_done_with_any_stage_is_valid(self):
@@ -199,35 +229,35 @@ class DoneStageTest(Base):
         self.assertEqual(c.field_errors, {"当前环节": "不是岗位之一", "状态": "不在可选范围"})
 
     def test_done_card_listed_not_in_columns(self):
-        cards = [self.card("a", 任务="做完了", 状态="已完成", 当前环节="完成"), self.card("b", 任务="在做")]
-        tasks = [build.make_task(c, NOW, 3, {}) for c in cards]
-        cols = build.build_columns([t for t in tasks if not t.done], {"wait": "w", "stuck": "s"})
-        self.assertEqual(sum(c.count for c in cols), 1)
-        out = self.render(cards)
-        done = out.split('-done"', 1)[1]
-        self.assertIn("做完了", done)
-        self.assertEqual([c for c in cards if c.errors], [])
+        cards = [self.card("a", 任务="做完了", 状态="已完成", 当前环节="完成并归档"), self.card("b", 任务="在做")]
+        r = self.page(cards, "click($('.vbtn[data-v=\"stages\"]'));var w=$$('a.card .ctitle').map(txt);"
+                             "click($('.vbtn[data-v=\"done\"]'));var row=$('a.drow');"
+                             "return {wall:w,done:$$('a.drow .dl').map(txt),role:txt(row.querySelector('.rrole')),mid:txt(row.querySelector('.nw'))};")
+        # 已完成卡不校验“当前环节”：不是岗位名时照样显示，首字取第一个字
+        self.assertEqual(r, {"wall": ["在做"], "done": ["✓做完了"], "role": "完完成并归档", "mid": "中档"})
 
 
-class SectorTest(Base):
-    """B34：运营板块的 5 个岗位；“按环节”按板块分组，只显示有卡的板块。"""
+class SectorTest(PageBase):
+    """B34：运营板块的 5 个岗位；B50 起卡片墙按当前范围（全部 / 某个项目）里有卡的板块分组。"""
 
     OPS = ["用户运营", "内容运营", "活动运营", "数据运营", "审核"]
+    WALL = ("var g=$$('.grp').map(function(s){return {label:s.querySelector('.glabel')?s.querySelector('.glabel span').textContent:null,"
+            "cols:s.querySelectorAll('.col').map(function(c){return c.getAttribute('data-k').slice(4);}),"
+            "empty:s.querySelectorAll('.col.e').map(function(c){return c.getAttribute('data-k').slice(4);})};});")
 
-    def board(self, out: str) -> str:
-        """“全部 + 混排”的“按环节”区。"""
-        main = out.split('data-p="p0"', 1)[1].split("</main>", 1)[0]
-        return main.split('<div class="v-mixed" style="display:contents;">', 1)[1].split('<div class="v-project"', 1)[0]
-
-    def heads(self, html: str) -> list[str]:
-        """列头 / 泳道头里的岗位名（头像后紧跟的名字）。"""
-        return re.findall(r'flex:none;">.</span><span style="font-weight:600;color:var\(--fg[0-9]?\);[^"]*">([^<]+)</span>', html)
+    def wall(self, cards, config=None, proj=None):
+        go = f"click($('.psel[data-p={json.dumps(proj, ensure_ascii=False)}]'));" if proj else "click($('.vbtn[data-v=\"stages\"]'));"
+        return self.page(cards, go + self.WALL + "return g;", config)
 
     def test_stage_list_single_source(self):
         self.assertEqual(build.STAGES, ["项目负责人", "产品经理", "设计师", "架构师", "工程师", "测试", "运维"] + self.OPS)
         self.assertEqual([r for _, rs in build.SECTORS for r in rs], build.STAGES[1:])
         self.assertEqual(list(build.ROLE_INITIAL), build.STAGES)
         self.assertEqual([build.ROLE_INITIAL[r] for r in self.OPS], ["用", "内", "活", "数", "审"])
+        m = self.model([self.card("a")])
+        self.assertEqual([r[0] for r in m["roles"]], build.STAGES)
+        self.assertEqual({r[0]: r[1] for r in m["roles"]}, build.ROLE_INITIAL)  # 页面头像首字也来自这一处
+        self.assertEqual(m["sectors"], [[n, rs] for n, rs in build.SECTORS])
 
     def test_ops_roles_pass_validation(self):
         for i, role in enumerate(self.OPS):
@@ -237,70 +267,41 @@ class SectorTest(Base):
         for i, role in enumerate(["运营", "前端", "审核员", "用户"]):
             self.assertEqual(self.card(f"x{i}", 当前环节=role).errors, [f"当前环节「{role}」不是 12 个岗位之一"], role)
 
-    def test_dev_only_unchanged_structure(self):
-        out = self.render([self.card("a"), self.card("b", 当前环节="项目负责人", 状态="等你决定", 等你决定="选")])
-        self.assertNotIn("data-sector", out)
-        board = self.board(out)
-        self.assertEqual(board.count("grid-template-columns:repeat(7,minmax(0,1fr))"), 1)
-        self.assertNotIn("repeat(5,", board)
-        heads = self.heads(board)
-        self.assertEqual(heads, build.STAGES[:7] * 2)  # 宽屏网格 + 窄屏泳道
-        for role in self.OPS:
-            self.assertNotIn(role, out)
+    def test_dev_only_one_group_no_label(self):
+        g = self.wall([self.card("a"), self.card("b", 当前环节="项目负责人", 状态="等你决定", 等你决定="选")])
+        self.assertEqual(g, [{"label": None, "cols": build.STAGES[:7], "empty": ["产品经理", "设计师", "架构师", "测试", "运维"]}])
 
-    def test_no_open_cards_message_counts_shown_roles(self):
-        out = self.render([self.card("a", 状态="已完成")])
-        self.assertIn("7 位员工手上都是空的", out)
-        out = self.render([self.card("a", 状态="已完成", 当前环节="审核")])
-        self.assertIn("6 位员工手上都是空的", out)
+    def test_no_open_cards_message(self):
+        r = self.page([self.card("a", 状态="已完成")], "click($('.vbtn[data-v=\"stages\"]'));return {box:txt($('.ct .box')),cols:$$('.col').length};")
+        self.assertEqual(r, {"box": "没有未完成的任务。", "cols": 0})
 
     def test_both_sectors_two_groups(self):
-        out = self.render([
+        g = self.wall([
             self.card("a"),
             self.card("b", 当前环节="审核", 返工次数="2"),
             self.card("c", 当前环节="用户运营", 状态="等你决定", 等你决定="选哪个"),
         ])
-        board = self.board(out)
-        wide = board.split('<div class="only-ml"', 1)[0]
-        narrow = board.split('<div class="only-ml"', 1)[1]
-        for part in (wide, narrow):
-            self.assertEqual(re.findall(r'data-sector="([^"]+)"', part), ["开发", "运营"])
-        self.assertIn("grid-template-columns:repeat(7,minmax(0,1fr))", wide)
-        self.assertIn("grid-template-columns:repeat(5,minmax(0,1fr))", wide)
-        heads = self.heads(board)
-        self.assertEqual(heads, build.STAGES * 2)
-        self.assertEqual(heads.count("项目负责人"), 2)  # 宽屏、窄屏各一次，不重复
-        # 运营组排在开发组之后
-        self.assertLess(wide.index('data-sector="开发"'), wide.index('data-sector="运营"'))
-        # 等你决定 / 卡住 引用运营岗位：首字头像能显示
-        self.assertIn(">用</span>用户运营</span>", out)
-        self.assertIn(">审</span>审核</span>", out)
-        self.assertIn(">用户运营</span></a>", out)  # 项目负责人列里的等你决定引用写原环节
+        self.assertEqual([x["label"] for x in g], ["开发板块", "运营板块"])
+        self.assertEqual(g[0]["cols"] + g[1]["cols"], build.STAGES)  # 项目负责人只在第一组最前出现一次
+        self.assertEqual(g[1]["empty"], ["内容运营", "活动运营", "数据运营"])
 
     def test_ops_only_shows_lead_plus_ops(self):
-        out = self.render([self.card("a", 当前环节="内容运营"), self.card("b", 当前环节="项目负责人")])
-        self.assertNotIn("data-sector", out)
-        board = self.board(out)
-        self.assertIn("grid-template-columns:repeat(6,minmax(0,1fr))", board)
-        self.assertEqual(self.heads(board), (["项目负责人"] + self.OPS) * 2)
-        for role in ("产品经理", "工程师", "运维"):
-            self.assertNotIn(role, board)
+        g = self.wall([self.card("a", 当前环节="内容运营"), self.card("b", 当前环节="项目负责人")])
+        self.assertEqual(g, [{"label": None, "cols": ["项目负责人"] + self.OPS, "empty": ["用户运营", "活动运营", "数据运营", "审核"]}])
 
     def test_sector_detection(self):
-        # 已完成卡写“完成”不算任何板块；已完成卡写运营岗位名算运营；只有项目负责人的卡按开发显示
-        groups = lambda cards: [n for n, _ in build.board_groups([build.make_task(c, NOW, 3, {}) for c in cards])]
-        self.assertEqual(groups([]), ["开发"])
-        self.assertEqual(groups([self.card("a", 当前环节="项目负责人")]), ["开发"])
-        self.assertEqual(groups([self.card("b", 当前环节="完成", 状态="已完成")]), ["开发"])
-        self.assertEqual(groups([self.card("c", 当前环节="审核", 状态="已完成")]), ["运营"])
-        self.assertEqual(groups([self.card("d", 当前环节="审核"), self.card("e", 当前环节="测试", 状态="已完成")]), ["开发", "运营"])
+        # 已完成卡写“完成”不算任何板块；已完成卡写运营岗位名算运营
+        m = self.model([self.card("a", 当前环节="项目负责人"), self.card("b", 当前环节="完成", 状态="已完成"),
+                        self.card("c", 当前环节="审核", 状态="已完成"), self.card("d", 当前环节="测试")])
+        self.assertEqual([t["sec"] for t in m["tasks"]], ["lead", "", "运营", "开发"])
 
-    def test_groups_follow_all_projects_when_filtered(self):
-        # 分组按配置里全部项目的卡定，切到只有开发卡的项目时也是两组（页面不随筛选重排）
+    def test_groups_follow_selected_project(self):
+        # 设计稿：只有一个板块有卡时只显示该板块。切到只有开发卡的项目时只有一组；“全部”时两组
         config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)}]}
-        out = self.render([self.card("a"), self.card("b", 项目="Birch", 当前环节="审核")], config)
-        p1 = out.split('data-p="p1"', 1)[1].split("</main>", 1)[0]
-        self.assertIn('data-sector="运营"', p1)
+        cards = [self.card("a"), self.card("b", 项目="Birch", 当前环节="审核")]
+        self.assertEqual([x["label"] for x in self.wall(cards, config)], ["开发板块", "运营板块"])
+        self.assertEqual([x["cols"][:2] for x in self.wall(cards, config, "Meadow")], [["项目负责人", "产品经理"]])
+        self.assertEqual([x["cols"][:2] for x in self.wall(cards, config, "Birch")], [["项目负责人", "用户运营"]])
 
     def test_mixed_dataset(self):
         data = Path(__file__).resolve().parent / "数据" / "mixed" / "config.json"
@@ -311,18 +312,18 @@ class SectorTest(Base):
         self.assertEqual([c.errors for c in bad], [["当前环节「前端」不是 12 个岗位之一"]])
         roles = {c.fields["当前环节"] for c in good}
         self.assertTrue(set(self.OPS) <= roles)
-        out = build.render(good, bad, config, NOW, missing)
-        self.assertEqual(re.findall(r'data-sector="([^"]+)"', self.board(out)), ["开发", "运营"] * 2)
+        m = build.board_model(good, bad, config, NOW, missing)
+        r = 假页面.run_page(self, m, "click($('.vbtn[data-v=\"stages\"]'));" + self.WALL + "return g.map(function(x){return x.label;});")["r"]
+        self.assertEqual(r, ["开发板块", "运营板块"])
 
 
-class ProjectOrderTest(Base):
-    """B13：项目筛选按名字字母顺序（不区分大小写），“全部”固定第一，与配置书写顺序无关。"""
+class ProjectOrderTest(PageBase):
+    """B13：项目列表按名字字母顺序（不区分大小写），与配置书写顺序无关。"""
 
     def config(self, *names):
         return {"stale_days": 3, "projects": [{"name": n, "path": str(self.root / n)} for n in names]}
 
-    def seg_names(self, out):
-        return re.findall(r'data-set="project" data-k="p\d+"[^>]*><span class="pj-n"[^>]*>([^<]*)</span>', out)
+    SIDE = "return $$('.psel').map(function(b){return b.getAttribute('title');});"
 
     def test_config_order_does_not_matter(self):
         # birch 小写开头：按码位会排在 Summit 后面，不区分大小写才排在前面
@@ -330,8 +331,7 @@ class ProjectOrderTest(Base):
             with self.subTest(order=order):
                 cards = [self.card(f"{n}/a", source=n, 项目=n) for n in order]
                 self.assertEqual(build.project_list(self.config(*order), cards, set()), ["birch", "Summit"])
-                out = self.render(cards, self.config(*order))
-                self.assertEqual(self.seg_names(out), ["全部", "birch", "Summit"])
+                self.assertEqual(self.page(cards, self.SIDE, self.config(*order)), ["birch", "Summit"])
 
     def test_case_insensitive_and_stable(self):
         cfg = self.config("Beta", "alpha", "Alpha", "ALPHA")
@@ -343,8 +343,7 @@ class ProjectOrderTest(Base):
             self.card("m/b", source="Birch", 项目="Birch"),
             self.card("m/c", source="Summit", 项目="Marble"),  # 配置里没有的项目名
         ]
-        out = self.render(cards, self.config("Summit", "Birch"))
-        self.assertEqual(self.seg_names(out), ["全部", "Birch", "Marble", "Summit"])
+        self.assertEqual(self.page(cards, self.SIDE, self.config("Summit", "Birch")), ["Birch", "Marble", "Summit"])
 
     def test_non_ascii_by_code_point(self):
         cfg = self.config("运维", "Meadow", "看板")
@@ -354,20 +353,19 @@ class ProjectOrderTest(Base):
     def test_missing_dir_excluded(self):
         self.assertEqual(build.project_list(self.config("Summit", "Birch"), [], {"Birch"}), ["Summit"])
 
-    def test_project_boards_follow_same_order(self):
+    def test_narrow_bar_and_rail_follow_same_order(self):
         cards = [self.card(f"{n}/a", source=n, 项目=n) for n in ("Summit", "Birch")]
-        main = self.render(cards, self.config("Summit", "Birch")).split('data-p="p0"', 1)[1].split("</main>", 1)[0]
-        board = main.split('class="v-project"', 1)[1]
-        titles = re.findall(r'<span title="([^"]*)" style="font-size:13px;font-weight:600;', board)
-        self.assertEqual(titles, ["Birch", "Summit"])
+        cfg = self.config("Summit", "Birch")
+        self.assertEqual(self.page(cards, "return $$('.pj-sc .seg .pj-n').map(txt);", cfg, width=375), ["Birch", "Summit"])
+        self.assertEqual(self.page(cards, "return $$('.rproj').map(function(b){return b.getAttribute('title');});", cfg, width=1000), ["Birch", "Summit"])
 
 
-class DoneByProjectTest(Base):
-    """B38：页头的项目筛选也管“已完成”区——选中项目后三个时间范围的行和计数都只算该项目。"""
+class DoneViewTest(PageBase):
+    """“已完成”视图（B50）：左栏的一个视图，按完成时间倒序，范围 最近 10 条 / 最近 7 天 / 今天；项目页的“已完成 N”只算该项目。"""
 
     def done_cards(self):
         cards = []
-        # Meadow：12 条（超过 10 条才出现“显示最近 10 条，共 N 条”），今天 2 条、7 天内 5 条
+        # Meadow：12 条，今天 2 条、7 天内 5 条
         times = ["2026-12-07 09:00", "2026-12-07 08:00"] + [f"2026-12-0{d} 10:00" for d in (6, 5, 3)] + [f"2026-11-2{d} 10:00" for d in range(7)]
         for i, u in enumerate(times):
             cards.append(self.card(f"m{i}", 任务=f"Meadow完成{i:02d}", 状态="已完成", 更新时间=u))
@@ -377,72 +375,71 @@ class DoneByProjectTest(Base):
         cards.append(self.card("open", 任务="还在做"))
         return cards
 
-    def done_section(self, out, key):
-        main = out.split(f'<main class="pv r-main" data-p="{key}"', 1)[1].split("</main>", 1)[0]
-        return main.split(f'id="{key}-done"', 1)[1].split("</section>", 1)[0]
+    CONFIG = None
 
-    def rows(self, section, r):
-        block = section.split(f'<div class="rg" data-r="{r}" style="display:contents;">', 1)[1].split('<div class="rg"', 1)[0]
-        return re.findall(r'<span title="([^"]*完成\d\d)"', block)
+    def cfg(self):
+        return {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)}]}
 
-    def notes(self, section):
-        return dict(re.findall(r'<span class="rg" data-r="(\w+)">([^<]*)</span>', section))
+    STEPS = ("click($('.vbtn[data-v=\"done\"]'));var out={};['10','7d','today'].forEach(function(r){click($('[data-act=\"range\"][data-r=\"'+r+'\"]'));"
+             "out[r]={rows:$$('a.drow .dl .ell').map(txt),note:txt($('.sh .note')),empty:txt($('.panel .empty')),"
+             "on:$('[data-act=\"range\"][aria-pressed=\"true\"]').getAttribute('data-r')};});return out;")
 
-    def render2(self):
-        config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)}]}
-        out = self.render(self.done_cards(), config)
-        keys = dict(re.findall(r'data-set="project" data-k="(p\d+)"[^>]*><span class="pj-n"[^>]*>([^<]*)</span>', out))
-        self.assertEqual(keys, {"p0": "全部", "p1": "Birch", "p2": "Meadow"})
-        return out
+    def test_rows_and_notes_each_range(self):
+        r = self.page(self.done_cards(), self.STEPS, self.cfg())
+        self.assertEqual({k: len(v["rows"]) for k, v in r.items()}, {"10": 10, "7d": 7, "today": 3})
+        self.assertEqual(r["10"]["rows"][:3], ["Birch完成00", "Meadow完成00", "Meadow完成01"])  # 两个项目按时间混排
+        self.assertEqual({k: v["note"] for k, v in r.items()}, {"10": "显示最近 10 条，共 15 条", "7d": "最近 7 天 7 条", "today": "今天 3 条"})
+        self.assertEqual({k: v["on"] for k, v in r.items()}, {"10": "10", "7d": "7d", "today": "today"})
 
-    def test_filtered_rows_each_range(self):
-        out = self.render2()
-        want = {
-            "p1": {"10": 3, "7d": 2, "today": 1},
-            "p2": {"10": 10, "7d": 5, "today": 2},
-            "p0": {"10": 10, "7d": 7, "today": 3},
-        }
-        for key, ranges in want.items():
-            sec = self.done_section(out, key)
-            for r, n in ranges.items():
-                with self.subTest(key=key, r=r):
-                    got = self.rows(sec, r)
-                    self.assertEqual(len(got), n)
-                    if key == "p1":
-                        self.assertTrue(all(t.startswith("Birch") for t in got))
-                    if key == "p2":
-                        self.assertTrue(all(t.startswith("Meadow") for t in got))
-        # “全部”的最近 10 条是两个项目按时间混排
-        self.assertEqual(self.rows(self.done_section(out, "p0"), "10")[:3], ["Birch完成00", "Meadow完成00", "Meadow完成01"])
+    def test_empty_range(self):
+        cards = [self.card("b", 项目="Birch", 任务="Birch完成00", 状态="已完成", 更新时间="2026-10-01 10:00")]
+        r = self.page(cards, self.STEPS, self.cfg())
+        self.assertEqual(r["10"]["rows"], ["Birch完成00"])
+        self.assertEqual((r["7d"]["rows"], r["7d"]["empty"]), ([], "最近 7 天没有完成的任务。"))
+        self.assertEqual((r["today"]["rows"], r["today"]["empty"]), ([], "今天还没有完成的任务。"))
+        self.assertEqual(r["10"]["note"], "按完成时间倒序")
 
-    def test_filtered_counts(self):
-        out = self.render2()
-        self.assertEqual(self.notes(self.done_section(out, "p0")), {"10": "显示最近 10 条，共 15 条", "7d": "最近 7 天 7 条", "today": "今天 3 条"})
-        self.assertEqual(self.notes(self.done_section(out, "p2")), {"10": "显示最近 10 条，共 12 条", "7d": "最近 7 天 5 条", "today": "今天 2 条"})
-        self.assertEqual(self.notes(self.done_section(out, "p1")), {"10": "按完成时间倒序", "7d": "最近 7 天 2 条", "today": "今天 1 条"})
-        # 统计格和区头数字也是筛选后的数
-        for key, n in (("p0", 15), ("p1", 3), ("p2", 12)):
-            main = out.split(f'<main class="pv r-main" data-p="{key}"', 1)[1]
-            self.assertRegex(main, rf'已完成</span><span style="font-size:28px[^>]*>{n}</span>')
+    def test_project_chip_counts_only_project(self):
+        steps = "var o={};['Meadow','Birch'].forEach(function(p){click($('.psel[data-p=\"'+p+'\"]'));o[p]=$$('.chips .chip').map(txt);});return o;"
+        r = self.page(self.done_cards(), steps, self.cfg())
+        self.assertEqual(r, {"Meadow": ["未完成 1", "已完成 12"], "Birch": ["未完成 0", "已完成 3"]})
 
-    def test_empty_range_after_filter(self):
-        # Birch 只有一条很久以前完成的：选 Birch 时“今天”“最近 7 天”给空提示，不借别的项目的行
-        config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)}]}
-        cards = [self.card("m", 任务="Meadow完成00", 状态="已完成", 更新时间="2026-12-07 09:00"),
-                 self.card("b", 项目="Birch", 任务="Birch完成00", 状态="已完成", 更新时间="2026-10-01 10:00")]
-        sec = self.done_section(self.render(cards, config), "p1")
-        self.assertEqual(self.rows(sec, "10"), ["Birch完成00"])
-        self.assertEqual(self.rows(sec, "7d"), [])
-        self.assertEqual(self.rows(sec, "today"), [])
-        self.assertIn("最近 7 天没有完成的任务。", sec)
-        self.assertIn("今天还没有完成的任务。", sec)
+    def test_project_done_list_under_wall(self):
+        # 扩范围（B50）：项目页“已完成 N”可点，在卡片墙下方列出这个项目的已完成任务，范围分段同全局；全局视图不受影响
+        steps = ("click($('.psel[data-p=\"Birch\"]'));var o={before:!!$('#sec-pdone')};var b=$('[data-act=\"pdone\"]');o.tag=b.tagName;click(b);"
+                 "o.exp=$('[data-act=\"pdone\"]').getAttribute('aria-expanded');o.rows={};['10','7d','today'].forEach(function(r){"
+                 "click($('#sec-pdone [data-act=\"range\"][data-r=\"'+r+'\"]'));o.rows[r]=$$('#sec-pdone a.drow .dl .ell').map(txt);});"
+                 "o.badge=$$('#sec-pdone .rpj').length;o.note=txt($('#sec-pdone .note'));click($('.psel[data-p=\"Meadow\"]'));o.meadow=$$('#sec-pdone a.drow').length;"
+                 "click($('[data-act=\"pdone\"]'));o.closed=!$('#sec-pdone');click($('.vbtn[data-v=\"done\"]'));o.global=$$('a.drow').length;return o;")
+        out = 假页面.run_page(self, self.model(self.done_cards(), self.cfg()), steps)
+        self.assertEqual(out["log"]["scrollInto"], ["sec pdone"])  # 展开时把列表滚进视野（假 DOM 记的是 class）
+        r = out["r"]
+        self.assertEqual((r["before"], r["tag"], r["exp"]), (False, "BUTTON", "true"))
+        self.assertEqual(r["rows"], {"10": ["Birch完成00", "Birch完成01", "Birch完成02"], "7d": ["Birch完成00", "Birch完成01"], "today": ["Birch完成00"]})
+        self.assertEqual(r["badge"], 0)  # 项目页里不重复写项目名
+        self.assertEqual(r["note"], "今天 1 条")
+        self.assertEqual(r["meadow"], 2)  # 换项目时保持展开、范围仍是“今天”，换成 Meadow 今天的 2 条
+        self.assertTrue(r["closed"])
+        self.assertEqual(r["global"], 3)  # 全局“已完成”仍是全部项目（范围“今天”：3 条）
+
+    def test_done_row_role_and_mid(self):
+        r = self.page([self.card("a", 任务="甲完成", 状态="已完成", 当前环节="运维"),
+                       self.card("b", 任务="乙完成", 状态="已完成", 当前环节="工程师", 返工次数="2", 档位="大")],
+                      "click($('.vbtn[data-v=\"done\"]'));return $$('a.drow').map(function(r){return [txt(r.querySelector('.dl .ell')),"
+                      "txt(r.querySelector('.rrole')),txt(r.querySelector('.nw')),txt(r.querySelector('.dtime'))];});")
+        self.assertEqual(sorted(r), [["乙完成", "工工程师", "大档 · 返工 2 次", "12-07 10:00"], ["甲完成", "运运维", "中档", "12-07 10:00"]])
 
     def test_choice_stored_by_project_name(self):
-        # 选择按项目名存，刷新后项目顺序变了（加了新项目）也还原到同一个项目
-        out = self.render2()
-        self.assertIn('"Birch": "p1"', out)
-        self.assertIn("project:N[b.getAttribute('data-project')]", out)
-        self.assertIn("b.setAttribute('data-project',M[s.project])", out)
+        # 选择按项目名存，刷新后项目顺序变了（加了新项目）也还原到同一个项目；已完成范围也还原
+        store = {"soloco-board": json.dumps({"view": "overview", "project": "Birch", "range": "today"})}
+        r = 假页面.run_page(self, self.model(self.done_cards(), self.cfg()),
+                         "var o={view:app.getAttribute('data-view'),h:txt($('.phead h1'))};click($('.vbtn[data-v=\"done\"]'));"
+                         "o.range=$('[data-act=\"range\"][aria-pressed=\"true\"]').getAttribute('data-r');return o;", store=store)["r"]
+        self.assertEqual(r, {"view": "project", "h": "Birch", "range": "today"})
+        # 存的项目已经不在了：回到总览
+        store = {"soloco-board": json.dumps({"view": "stages", "project": "Driftwood", "range": "bad"})}
+        r = 假页面.run_page(self, self.model(self.done_cards(), self.cfg()), "return app.getAttribute('data-view');", store=store)["r"]
+        self.assertEqual(r, "stages")
 
 
 class ArgsTest(unittest.TestCase):
@@ -539,7 +536,7 @@ class StaticUnreadableTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("读取失败：没有读取权限", page)
         self.assertIn("读取失败：不是 UTF-8 文本", page)
-        self.assertIn("2 处格式有误或读取失败", page)
+        self.assertEqual(len(model_of(page)["problems"]), 2)
         self.assertIn("状态卡 3 张：正常 1，格式有误 2", r.stdout)
 
     def test_same_cards_as_serve_mode(self):
@@ -549,7 +546,7 @@ class StaticUnreadableTest(unittest.TestCase):
         self.assertEqual([c.errors for c in cards], [[], ["读取失败：不是 UTF-8 文本"]])
 
 
-class OtherNamesOrderTest(Base):
+class OtherNamesOrderTest(PageBase):
     """B14：目录不存在的项目、空状态提示里的项目名也按字母顺序（与 project_list 同一规则 name_sort_key）。"""
 
     ORDERS = (("Summit", "birch"), ("birch", "Summit"))  # birch 小写：按码位会排在 Summit 后面
@@ -577,247 +574,359 @@ class OtherNamesOrderTest(Base):
                 r = subprocess.run([sys.executable, "-B", str(self.root / "build.py"), "--config", str(cfg),
                                     "--now", "2026-12-07 21:23"], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                # 命令行输出
                 skipped = [line for line in r.stdout.splitlines() if line.startswith("找不到项目路径")]
                 self.assertEqual(skipped, [f"找不到项目路径，已跳过：{real / n}" for n in ("birch", "Summit")])
-                page = (self.root / "看板.html").read_text(encoding="utf-8")
-                # 筛选栏：可用项目在前，目录不存在的红色禁用按钮在后，之间按字母序
-                seg = ["".join(g) for g in re.findall(r'class="seg"(?: data-set="project" data-k="p\d+"[^>]*><span class="pj-n"[^>]*>([^<]*)</span>| disabled title="([^"]*)")', page)]
-                self.assertEqual(seg, ["全部", "Meadow", f"找不到路径：{real / 'birch'}", f"找不到路径：{real / 'Summit'}"])
-                # 格式有误区的“找不到路径”行（每个筛选视图各一份，顺序都一样）
-                rows = re.findall(r"项目「<span>([^<]*)</span>」的目录不存在", page)
-                self.assertTrue(rows)
-                self.assertEqual(rows, ["birch", "Summit"] * (len(rows) // 2))
+                m = model_of((self.root / "看板.html").read_text(encoding="utf-8"))
+                self.assertEqual(m["missing"], [{"name": n, "path": str(real / n)} for n in ("birch", "Summit")])
+                # 左栏：可用项目在前，目录不存在的禁用按钮在后；格式有误视图里的“找不到路径”行同序
+                got = 假页面.run_page(self, m, "var s=$$('.psel').map(function(b){return [b.getAttribute('title'),b.disabled];});"
+                                     "click($('.errbtn'));return {side:s,err:$$('.erow.miss .emsg').map(txt)};")["r"]
+                self.assertEqual(got["side"], [["Meadow", False], [f"找不到路径：{real / 'birch'}", True], [f"找不到路径：{real / 'Summit'}", True]])
+                self.assertEqual(got["err"], [f"项目「{n}」的目录不存在，检查配置里的路径" for n in ("birch", "Summit")])
 
     def test_render_sorts_missing_passed_directly(self):
         cards = [self.card("Meadow/a", source="Meadow")]
         for order in self.ORDERS:
             with self.subTest(order=order):
-                out = self.render(cards, self.config("Meadow", *order), missing=[build.Missing(n, f"/nope/{n}") for n in order])
-                self.assertEqual(re.findall(r'disabled title="找不到路径：/nope/([^"]*)"', out), ["birch", "Summit"])
+                m = self.model(cards, self.config("Meadow", *order), missing=[build.Missing(n, f"/nope/{n}") for n in order])
+                self.assertEqual([x["name"] for x in m["missing"]], ["birch", "Summit"])
 
     def test_empty_hint_sorted(self):
         for order in (("Summit", "Marble", "birch"), ("birch", "Marble", "Summit")):
             with self.subTest(order=order):
                 for n in order:
                     (self.root / n).mkdir(exist_ok=True)
-                out = self.render([], self.config(*order))
-                self.assertIn("在 birch、Marble、Summit 的任务文件夹里放入 状态.md", out)
+                r = self.page([], "return txt($('.hello span'));", self.config(*order))
+                self.assertEqual(r, "在 birch、Marble、Summit 的任务文件夹里放入 状态.md，然后重新运行脚本。")
 
 
-# 用 node 跑页面脚本，document / location / history 用最小的假对象顶替；本机没有 node 时跳过。
-ANCHOR_HARNESS = r"""
-var L={doc:{},win:{}},log={scroll:[],focus:[],replace:[],push:0};
-var TOP={'p0-wait':400,'p0-stuck':800};
-function el(id){var a={};return {id:id,getBoundingClientRect:function(){return {top:TOP[id]};},
-  hasAttribute:function(k){return k in a;},setAttribute:function(k,v){a[k]=v;},getAttribute:function(k){return a[k];},
-  focus:function(o){log.focus.push([id,!!(o&&o.preventScroll),a.tabindex]);}};}
-var els={'p0-wait':el('p0-wait'),'p0-stuck':el('p0-stuck')};
-var body=el('body');body.setAttribute('data-view','mixed');body.setAttribute('data-project','p0');body.setAttribute('data-range','10');
-var location=Object.assign({pathname:'/',search:'',hash:''},INIT);
-var history={state:null,replaceState:function(s,t,u){log.replace.push(u);var m=/^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(u);
-  location.pathname=m[1];location.search=m[2]||'';location.hash=m[3]||'';},pushState:function(){log.push++;}};
-var document={body:body,readyState:'loading',getElementById:function(i){return els[i]||null;},
-  addEventListener:function(t,f){(L.doc[t]=L.doc[t]||[]).push(f);},
-  querySelector:function(q){return q==='header'?{offsetHeight:STICKY?89:120,_pos:STICKY?'sticky':'static',_top:STICKY?'-44px':'auto'}:null;}};
-function getComputedStyle(n){return {position:n._pos,top:n._top};}
-var window={pageYOffset:100,scrollTo:function(x,y){log.scroll.push('top:'+x+','+y);},addEventListener:function(t,f){(L.win[t]=L.win[t]||[]).push(f);}};
-var localStorage={getItem:function(){return null;},setItem:function(){}};
-eval(SCRIPT);
-function fire(map,t,e){(map[t]||[]).forEach(function(f){f(e);});}
-function click(href,mods){var a={getAttribute:function(){return href;}};var e=Object.assign({button:0,defaultPrevented:false,
-  target:{closest:function(sel){return sel.indexOf('a[href^="#"]')>=0&&href.charAt(0)==='#'?a:null;}},
-  preventDefault:function(){e.defaultPrevented=true;}},mods||{});fire(L.doc,'click',e);return e.defaultPrevented;}
-var out={};
-out.beforeReady=log.scroll.slice();document.readyState='interactive';fire(L.doc,'DOMContentLoaded');
-out.afterLoad={scroll:log.scroll.slice(),focus:log.focus.slice(),replace:log.replace.slice(),url:location.pathname+location.search+location.hash};
-out.top=click('#');out.plain=click('#p0-stuck');out.metaPrevented=click('#p0-wait',{metaKey:true});out.missing=click('#nope');
-out.afterClick={scroll:log.scroll.slice(),focus:log.focus.slice(),replace:log.replace.slice(),push:log.push};
-location.hash='#p0-wait';fire(L.win,'hashchange');
-out.afterHashchange={scroll:log.scroll.slice(),url:location.pathname+location.search+location.hash};
-console.log(JSON.stringify(out));
-"""
+# ---------------------------------------------------------------- 进展记录 → 接力时间线（B50）
+
+class TimelineTest(unittest.TestCase):
+    NOW = datetime(2026, 12, 9, 18, 30)
+
+    def tl(self, body):
+        return build.parse_timeline(body, self.NOW)
+
+    def test_new_formats(self):
+        got = self.tl("- 12-09 11:05 测试 → 工程师：打回修复\n- 12-09 17:20 工程师：提示条完成\n* 12-08 09:00 项目负责人->产品经理: 派活")
+        self.assertEqual([(e["kind"], e["a"], e["b"], e["hm"], e["day"], e["text"]) for e in got], [
+            ("say", "工程师", "", "17:20", "12-09 · 今天", "提示条完成"),  # 新的日子在上；同一天内是文件顺序倒过来
+            ("hand", "测试", "工程师", "11:05", "12-09 · 今天", "打回修复"),
+            ("hand", "项目负责人", "产品经理", "09:00", "12-08 · 昨天", "派活"),  # 写在后面但日期更早：排到下面
+        ])
+        self.assertEqual(got[1]["tone"], "red")
+        self.assertEqual(got[1]["tag"], "返工")
+
+    def test_undated_lines_between_dated_lines_grouped_once(self):
+        # 返工 1：认不出日期的行夹在有日期的行中间，也不会把同一天切成几段；“未注明时间”只有一组，在最下面
+        body = "\n".join(["- 12-08 09:00 项目负责人 → 工程师：派活", "随手记一句", "- 12-08 15:00 工程师：做了一半",
+                          "另一句", "- 12-09 10:00 工程师 → 测试：提交", "第三句", "- 12-08 18:00 工程师：补记昨天的"])
+        got = self.tl(body)
+        days = [e["day"] for e in got]
+        self.assertEqual([d for i, d in enumerate(days) if i == 0 or d != days[i - 1]], ["12-09 · 今天", "12-08 · 昨天", "未注明时间"])
+        self.assertEqual([e["text"] for e in got], ["提交", "补记昨天的", "做了一半", "派活", "第三句", "另一句", "随手记一句"])
+        # 页面上每个分组标题只出现一次
+        r = 假页面.run_page(self, {"mode": "static", "now": "2026-12-09 18:30", "stamp": "", "fp": "", "stale": 3, "lead": "项目负责人",
+                                  "roles": [[r, build.ROLE_INITIAL[r], ""] for r in build.STAGES], "sectors": [[n, rs] for n, rs in build.SECTORS],
+                                  "projects": [{"name": "Meadow", "pi": "M"}], "missing": [], "cfgNames": ["Meadow"], "tasks": [], "problems": [],
+                                  "details": {"/x/状态.md": {"p": "Meadow", "n": "甲", "errors": [], "fields": dict(FIELDS), "fieldErr": {}, "stuck": "",
+                                                            "done": False, "ago": "", "stale": False, "body": body, "raw": "", "tl": got, "kind": "ok",
+                                                            "full": "/x/状态.md", "rel": "x/状态.md", "file": "file:///x/%E7%8A%B6%E6%80%81.md"}}},
+                         "return $$('.tsep').map(function(e){return txt(e.firstChild);});", search="?card=%2Fx%2F%E7%8A%B6%E6%80%81.md")["r"]
+        self.assertEqual(r, ["12-09 · 今天", "12-08 · 昨天", "未注明时间"])
+
+    def test_year_inferred(self):
+        # 没写年份的日期按今年算；比今天晚超过一天的当作去年（跨年时看去年 12 月的记录）
+        got = build.parse_timeline("- 12-30 10:00 工程师：去年底\n- 01-02 09:00 工程师：今年初", datetime(2027, 1, 3, 9, 0))
+        self.assertEqual([(e["text"], e["day"]) for e in got], [("今年初", "01-02 · 昨天"), ("去年底", "2026-12-30")])
+
+    YEAR_END = "- 12-30 10:00 工程师：甲\n- 12-31 10:00 工程师：乙\n- 01-01 10:00 工程师：丙"
+
+    def test_year_on_dec_31(self):
+        # 返工 2：12-31 当天“明天”是下一年的 01-01，不能把今年的记录都当成去年
+        got = build.parse_timeline(self.YEAR_END, datetime(2026, 12, 31, 18, 0))
+        self.assertEqual([(e["text"], e["day"]) for e in got], [("乙", "12-31 · 今天"), ("甲", "12-30 · 昨天"), ("丙", "01-01")])
+
+    def test_year_on_jan_1(self):
+        got = build.parse_timeline(self.YEAR_END, datetime(2027, 1, 1, 9, 0))
+        self.assertEqual([(e["text"], e["day"]) for e in got], [("丙", "01-01 · 今天"), ("乙", "12-31 · 昨天"), ("甲", "2026-12-30")])
+
+    def test_feb_29_in_common_year(self):
+        # 平年里不带年份的 02-29：退到最近一个有 2-29 的年份，不报错；闰年 3-1 看是“昨天”
+        body = "- 02-29 10:00 工程师：闰日\n- 02-28 09:00 工程师：前一天"
+        got = build.parse_timeline(body, datetime(2027, 3, 1, 8, 0))
+        self.assertEqual([(e["text"], e["day"]) for e in got], [("前一天", "02-28 · 昨天"), ("闰日", "2024-02-29")])
+        got = build.parse_timeline(body, datetime(2028, 3, 1, 8, 0))
+        self.assertEqual([(e["text"], e["day"]) for e in got], [("闰日", "02-29 · 昨天"), ("前一天", "02-28")])
+        self.assertEqual(build.parse_timeline("- 0000-01-01：零", datetime(2027, 3, 1))[0]["day"], "未注明时间")
+
+    def test_legacy_role_and_ops_roles(self):
+        got = self.tl("- 12-01 10:00 总负责人 → 用户运营：派活\n- 12-01 11:00 审核：验收通过")
+        self.assertEqual([(e["kind"], e["a"], e["b"]) for e in got], [("say", "审核", ""), ("hand", "项目负责人", "用户运营")])
+        self.assertEqual((got[0]["tone"], got[0]["tag"]), ("green", "通过"))
+
+    def test_old_formats_are_plain(self):
+        got = self.tl("- 2026-12-01 10:20：派活\n- 12-02：补充\n- 2025-12-03 08:00: 去年的\n- 12-04 09:30：等你决定：选哪个")
+        self.assertEqual([(e["kind"], e["hm"], e["day"], e["text"]) for e in got], [
+            ("plain", "09:30", "12-04", "等你决定：选哪个"),
+            ("plain", "—", "12-02", "补充"),
+            ("plain", "10:20", "12-01", "派活"),
+            ("plain", "08:00", "2025-12-03", "去年的"),  # 按日期排：去年的在最下
+        ])
+        self.assertEqual((got[0]["tone"], got[0]["tag"]), ("orange", "等你决定"))
+
+    def test_abnormal_lines_never_error(self):
+        body = "\n".join(["", "```", "随手记一句", "- 13-40 25:99 工程师：日期不对", "- 12-09 10:00 前端：不是岗位",
+                          "- 02-30：没有这天", "12-09 10:00 工程师", "- 12-09 10:00 工程师：同一行", "- 12-09 10:00 工程师：同一行", "```"])
+        got = self.tl(body)
+        self.assertEqual(len(got), 7)  # 空行、``` 行跳过
+        self.assertEqual([e["kind"] for e in got], ["say", "say", "plain", "plain", "plain", "plain", "plain"])
+        self.assertEqual(got[-1], {"k": got[-1]["k"], "kind": "plain", "hm": "—", "a": "", "b": "", "text": "随手记一句",
+                                   "tone": "", "tag": "", "day": "未注明时间"})
+        self.assertEqual(got[2]["text"], "12-09 10:00 工程师")
+        self.assertEqual(got[3]["text"], "02-30：没有这天")  # 日期不存在：整行当普通文字
+        self.assertEqual(got[4]["text"], "12-09 10:00 前端：不是岗位")
+        # 内容相同的两行 key 不同；追加新行后旧条目的 key 不变（刷新时只有新条目淡入）
+        self.assertNotEqual(got[0]["k"], got[1]["k"])
+        more = self.tl(body + "\n- 12-09 18:00 测试：新的一条")
+        self.assertEqual([e["k"] for e in more[1:]], [e["k"] for e in got])
+        self.assertEqual(self.tl(""), [])
+
+    def test_colon_variants(self):
+        got = self.tl("- 12-08 01:19 ： 甲\n- 12-08:乙\n- 2026-12-08  09:00 : 丙")
+        self.assertEqual([(e["hm"], e["day"], e["text"]) for e in got], [("09:00", "12-08 · 昨天", "丙"), ("—", "12-08 · 昨天", "乙"), ("01:19", "12-08 · 昨天", "甲")])
+
+    def test_not_time(self):
+        got = self.tl("- 12-08 开会\n- 13-45：甲\n- 99-99：乙\n- 12-00：丙\n- 12-08 25:00：丁\n- 2026-13-01：戊\n- 12-8：己")
+        self.assertEqual({e["day"] for e in got}, {"未注明时间"})
+        self.assertEqual(got[-1]["text"], "12-08 开会")
+        self.assertEqual(got[-2]["text"], "13-45：甲")
+
+    def test_day_by_month(self):
+        # B12 的规矩照旧：日期按月份校验；不带年份的 02-29 放行，带年份按闰年判断
+        ok = ["02-29", "2028-02-29", "2000-02-29", "01-31", "12-31", "04-30", "2027-02-28"]
+        bad = ["2027-02-29", "1900-02-29", "02-30", "04-31", "06-31", "09-31", "11-31", "02-31", "01-32"]
+        got = self.tl("\n".join("- " + x + "：甲" + x for x in ok + bad))
+        undated = {e["text"] for e in got if e["day"] == "未注明时间"}
+        self.assertEqual(undated, {x + "：甲" + x for x in bad})  # 日期不存在：整行当普通文字
+        self.assertEqual(len(got), len(ok) + len(bad))
+        got = self.tl("- 02-29 23:59：甲\n- 04-31 09:00：乙\n- 2028-02-29 00:00：丙")
+        self.assertEqual({e["text"]: e["hm"] for e in got}, {"甲": "23:59", "04-31 09:00：乙": "—", "丙": "00:00"})
+
+    def test_text_escaped_on_page(self):
+        # 内容原样进数据，页面用 textContent 显示；嵌进 <script> 的 JSON 里 < > & 都转义
+        evil = "- 12-09 10:00 工程师：<img src=x onerror=alert(1)> & </script>"
+        got = self.tl(evil)
+        self.assertEqual(got[0]["text"], "<img src=x onerror=alert(1)> & </script>")
+        self.assertNotIn("<", build.json_for_script(got))
 
 
-class AnchorTest(Base):
-    """B19：页内跳转不在地址栏留锚点；旧锚点打开时先滚到目标再清掉。"""
+class StaticDetailTest(PageBase):
+    """静态模式（B50）：每张卡的详情（含时间线）嵌进页面，点卡片打开右栏；?card= 打开；Esc / × 关闭并去掉参数。"""
 
-    def test_links_keep_href_and_targets_exist(self):
-        # href 保留 #id：没脚本时照常跳，Tab 能聚焦、回车能触发
-        out = self.render([self.card("a", 状态="等你决定", 等你决定="选方案"), self.card("b", 返工次数="2"), self.card("c", 状态="已完成")])
-        hrefs = set(re.findall(r'href="#([^"]+)"', out))
-        self.assertEqual(hrefs, {f"p{i}-{k}" for i in (0, 1) for k in ("wait", "stuck", "done")})
-        for h in hrefs:
-            self.assertEqual(out.count(f'id="{h}"'), 1, h)
+    def cards(self):
+        a = self.card("a", 任务="甲", 状态="等你决定", 等你决定="选 A 还是 B", 返工次数="2")
+        a.path.write_text(a.path.read_text(encoding="utf-8") + "\n- 12-07 09:00 项目负责人 → 工程师：派活\n- 12-07 10:00 工程师：做完了\n", encoding="utf-8")
+        return [build.read_card(a.path, "Meadow"), self.card("b", 任务="乙"), self.card("c", 任务="丙", 档位="特大")]
 
-    def test_script_never_pushes_history(self):
-        self.assertNotIn("pushState", build.SCRIPT)
-        self.assertIn("history.replaceState(history.state,'',location.pathname+location.search)", build.SCRIPT)
+    def test_model_embeds_details(self):
+        m = self.model(self.cards())
+        self.assertEqual(set(m["details"]), {t["k"] for t in m["tasks"]} | {p["k"] for p in m["problems"]})
+        d = m["details"][m["tasks"][0]["k"]]
+        self.assertEqual([e["text"] for e in d["tl"]], ["做完了", "派活"])
+        self.assertTrue(d["file"].startswith("file://"))
+        self.assertTrue(d["rel"].startswith("…/"))
+        self.assertNotIn("details", self.model(self.cards(), live=True))  # 服务模式不嵌，点开时现读 /detail
 
-    # 假页面：目标区块 top 为 p0-wait 400、p0-stuck 800，已滚 100；STICKY 时页头高 89、top −44（可见 45）。
-    def run_js(self, init: dict, sticky: bool = False) -> dict:
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("本机没有 node，跳过页面脚本测试")
-        script = build.SCRIPT.replace("__MAP__", '{"全部":"p0"}').replace("__KEY__", "k")
-        code = f"var SCRIPT={json.dumps(script)},INIT={json.dumps(init)},STICKY={json.dumps(sticky)};" + ANCHOR_HARNESS
-        r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return json.loads(r.stdout)
+    STEPS = ("var o={};var a=byText('#sec-wait a.row','甲');o.href=a.getAttribute('href');var ev=click(a);o.prevented=ev.defaultPrevented;"
+             "o.title=txt($('.dtitle'));o.wait=txt($('.dwait .q'));o.stuck=txt($('.dstuck'));o.tl=$$('.tl .fp').map(function(e){return e.className;});"
+             "o.loc=$('.loc a').getAttribute('href').slice(0,8);o.files=!!byText('.fsh','同目录文件');o.sel=$('#sec-wait a.row').className;"
+             "o.mod=click(byText('#sec-wait a.row','甲'),{meta:true}).defaultPrevented;o.mid=click(byText('#sec-wait a.row','甲'),{button:1}).defaultPrevented;"
+             "var e=key('Escape');o.esc=e.defaultPrevented;o.closed=!$('.det');o.after=key('Escape').defaultPrevented;return o;")
 
-    def test_old_hash_scrolls_then_cleared(self):
-        out = self.run_js({"hash": "#p0-wait", "search": "?card=%2Fx%2F%E7%8A%B6%E6%80%81.md"})
-        self.assertEqual(out["beforeReady"], [])  # 等 DOM 好了再滚
-        self.assertEqual(out["afterLoad"]["scroll"], ["top:0,500"])  # 页头不是 sticky：偏移 0
-        self.assertEqual(out["afterLoad"]["focus"], [])  # 打开时不抢焦点（可能有 ?card= 面板）
-        self.assertEqual(out["afterLoad"]["url"], "/?card=%2Fx%2F%E7%8A%B6%E6%80%81.md")  # 只去锚点，?card= 保留
+    def test_click_opens_and_esc_closes(self):
+        r = self.page(self.cards(), self.STEPS)
+        self.assertTrue(r["href"].startswith("?card="))  # 没脚本、Cmd / 中键点击时照样能用
+        self.assertTrue(r["prevented"])
+        self.assertEqual((r["title"], r["wait"], r["stuck"]), ("甲", "选 A 还是 B", "!卡住 · 已返工 2 次"))
+        self.assertEqual(r["tl"], ["ts fp", "th fp"])  # 最新在上：先发言（后写的），再交接
+        self.assertEqual(r["loc"], "file:///")
+        self.assertFalse(r["files"])  # 静态模式不列同目录文件
+        self.assertEqual(r["sel"], "row fp on")
+        self.assertFalse(r["mod"])  # 修饰键、中键交给浏览器开新标签页
+        self.assertFalse(r["mid"])
+        self.assertTrue(r["esc"] and r["closed"])
+        self.assertFalse(r["after"])  # 没开着详情时 Esc 不拦
 
-    def test_no_hash_no_replace(self):
-        out = self.run_js({})
-        self.assertEqual(out["afterLoad"], {"scroll": [], "focus": [], "replace": [], "url": "/"})
+    def test_card_param_opens_then_close_drops_it(self):
+        m = self.model(self.cards())
+        k = m["tasks"][1]["k"]
+        r = 假页面.run_page(self, m, "var o={t:txt($('.dtitle')),sel:app.className==='app has-sel'};click($('.dx'));o.closed=!$('.det');return o;",
+                         search="?card=" + quote(k, safe="") + "&x=1")
+        self.assertEqual(r["r"], {"t": "乙", "sel": True, "closed": True})
+        self.assertEqual(r["log"]["replace"], ["/?x=1"])  # replaceState 去掉 card，别的参数保留，不加历史
+        self.assertEqual(r["log"]["scrollInto"], [])  # 打开时不滚动页面
 
-    def test_click_scrolls_without_hash_or_history(self):
-        out = self.run_js({})
-        self.assertTrue(out["top"])  # “未完成”格的 href="#"：回页顶，不留 “#”
-        self.assertTrue(out["plain"])
-        self.assertFalse(out["metaPrevented"])  # 修饰键交给浏览器（新标签页）
-        self.assertTrue(out["missing"])  # 目标不存在也不往地址栏加锚点
-        self.assertEqual(out["afterClick"]["scroll"], ["top:0,0", "top:0,900"])
-        self.assertEqual(out["afterClick"]["focus"], [["p0-stuck", True, "-1"]])
-        self.assertEqual(out["afterClick"]["replace"], [])
-        self.assertEqual(out["afterClick"]["push"], 0)
+    def test_format_error_card_detail(self):
+        m = self.model(self.cards())
+        r = 假页面.run_page(self, m, "click($('.errbtn'));click($('a.erow'));return {t:txt($('.dtitle')),err:txt($('.derr')),"
+                                   "bad:$$('.fc .v.red').map(txt)};")["r"]
+        self.assertEqual(r["t"], "丙")
+        self.assertEqual(r["err"], "!格式有误 1 处档位 写成了「特大」，应为 小 / 中 / 大")
+        self.assertEqual(r["bad"], ["特大"])
 
-    def test_hashchange_also_cleared(self):
-        out = self.run_js({})
-        self.assertEqual(out["afterHashchange"], {"scroll": ["top:0,0", "top:0,900", "top:0,500"], "url": "/"})
+    def test_esc_from_panel_focus_back_without_scroll(self):
+        # B48：在详情里按 Esc（或点 ×）关掉，焦点回到原来的卡，不滚动；原来的卡不在了就落到内容区
+        steps = ("var a=byText('#sec-wait a.row','甲');a.focus();click(a);$('.dx').focus();window.scrollY=300;$('.sc').scrollTop=120;key('Escape');"
+                 "var o={back:document.activeElement===a,y:window.scrollY,sc:$('.sc').scrollTop};"
+                 "click(byText('#sec-wait a.row','甲'));$('.dx').focus();click($('.vbtn[data-v=\"done\"]'));click($('.dx'));"
+                 "o.fallback=document.activeElement.className;o.tab=$('.ct').getAttribute('tabindex');return o;")
+        r = 假页面.run_page(self, self.model(self.cards()), steps)
+        self.assertEqual(r["r"], {"back": True, "y": 300, "sc": 120, "fallback": "ct", "tab": "-1"})
+        self.assertEqual([f["ps"] for f in r["log"]["focus"]], [False, False, True, False, True])  # 关详情时的两次都带 preventScroll
 
-    def test_sticky_header_offset(self):
-        # B46：宽屏页头 sticky，跳转让出可见高度 89 − 44 = 45，再加 12
-        out = self.run_js({"hash": "#p0-wait"}, sticky=True)
-        self.assertEqual(out["afterLoad"]["scroll"], ["top:0,443"])
-        self.assertEqual(out["afterClick"]["scroll"], ["top:0,443", "top:0,0", "top:0,843"])
-
-
-
-# ---------------------------------------------------------------- 已完成区（B40 下拉已在 B46 删掉；手机已完成行保留）
+    def test_gone_card(self):
+        r = 假页面.run_page(self, self.model(self.cards()), "return txt($('.dstate b'));", search="?card=%2Fnope%2F状态.md")["r"]
+        self.assertEqual(r, "这张状态卡已经不在了")
 
 
-class DoneSectionTest(Base):
-    """B40 的已完成区：下拉已在 B46 删掉，手机已完成行三列保留。"""
+class JumpTest(PageBase):
+    """总览统计格跳到区块：页内滚动，不往地址栏加锚点，也不加历史（B19 的规矩）。"""
 
-    def multi(self, missing=()):
-        config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)},
-                                                {"name": "Summit", "path": str(self.root)}]}
-        cards = [self.card("m", 任务="Meadow完成", 状态="已完成"), self.card("b", 项目="Birch", 任务="Birch完成", 状态="已完成"),
-                 self.card("s", 项目="Summit", 任务="Summit 进行中"), self.card("o", 任务="还在做")]
-        return self.render(cards, config, missing)
-
-    def head(self, out, key):
-        main = out.split(f'<main class="pv r-main" data-p="{key}"', 1)[1].split("</main>", 1)[0]
-        sec = main.split(f'id="{key}-done"', 1)[1].split("</section>", 1)[0]
-        return sec.split('<div style="background:var(--card)', 1)[0]
-
-    def test_picker_removed(self):
-        # B46：已完成区区头的“项目”下拉删掉，页头“项目”是唯一入口；区头回到 B40 之前（只有范围分段）
-        out = self.multi(missing=[build.Missing("Driftwood", "/nope")])
-        self.assertNotIn("dproj", out)
-        self.assertNotIn("<select", out)
-        self.assertNotIn("addEventListener('change'", build.SCRIPT)
-        self.assertFalse(hasattr(build, "done_project_picker"))
-        for key in ("p0", "p1", "p2", "p3"):
-            with self.subTest(key=key):
-                head = self.head(out, key)
-                self.assertIn(f'<span style="flex:1;"></span><div style="{build.SEG_TRACK}"><button type="button" class="seg" data-set="range" data-k="10"', head)
-                self.assertTrue(head.endswith("今天</button></div></div>"), head[-80:])
-
-    def test_class_names_do_not_clash_with_panel(self):
-        # 服务模式的详情面板占用了 .dp / .dp-*
-        self.assertIsNone(re.search(r"\.dp(?![a-z])", build.CSS))
-
-    def test_wide_header_project_row_sticky(self):
-        # B46：只在 ≥ 900 时页头 sticky、负 top 让第一行（52px）滚走、只留项目行；--header 叠在 --bg 上成实底
-        narrow, wide = build.CSS.split("@media (min-width:900px){", 1)
-        wide = wide.split("}\n@media", 1)[0]
-        self.assertIn(".r-h1{height:52px}header{position:sticky;top:-44px;z-index:10}", wide)
-        self.assertNotIn("sticky", narrow)
+    def test_jump_without_hash_or_history(self):
         out = self.render([self.card("a")])
-        # 半透明 --header 用 inset 阴影叠在实底 --bg 上：页顶和 B46 之前逐像素一致（linear-gradient 写法会有 1–4 级抖动差）
-        self.assertIn('<header style="background:var(--bg);box-shadow:inset 0 0 0 9999px var(--header);border-bottom:1px solid var(--line);">', out)
-        self.assertNotIn("!important", out.split("<header", 1)[1].split("</header>", 1)[0])
+        self.assertNotIn("pushState", out)
+        self.assertNotIn('href="#', out)
+        r = 假页面.run_page(self, self.model([self.card("a", 状态="等你决定", 等你决定="x"), self.card("b", 返工次数="2")]),
+                         "click($('.stat[data-to=\"stuck\"]'));return document.activeElement.getAttribute('id');")
+        self.assertEqual(r["r"], "sec-stuck")
+        self.assertEqual(r["log"]["replace"], [])
+        self.assertEqual(r["log"]["focus"], [{"k": "sec", "ps": True}])  # 焦点跟过去，但不让浏览器再滚一次
 
-    def test_done_rows_narrow_columns(self):
-        # B48：已完成行四列（勾 / 任务名 / 档位·返工 / row_meta），< 900 只留勾、任务名、项目方块和时间，外观同 B48 之前
-        out = self.multi()
-        row = re.search(r'<a class="hv-row r-done".*?</a>', out).group(0)
-        for cls in ("d-pname", "d-role", "d-mid", "r-meta"):
-            self.assertEqual(row.count(f'class="{cls}"'), 1, cls)
-        for gone in ("d-tier", "d-rw", "d-time"):
-            self.assertNotIn(gone, out)
-            self.assertNotIn(gone, build.CSS)
-        narrow, wide = build.CSS.split("@media (min-width:900px){", 1)
-        self.assertIn(".r-done{grid-template-columns:16px minmax(0,1fr) auto}.r-done .r-meta{grid-column:auto}", narrow)
-        self.assertIn("@media (max-width:899.98px){", narrow)
-        self.assertIn(".r-done .d-pname,.r-done .d-role,.d-mid{display:none!important}}", narrow)
-
-    def test_done_rows_share_stuck_grid_on_wide(self):
-        # B48：宽屏已完成行和卡住行同一套网格，项目 / 岗位 / 时间三列落在同一条竖线上
-        wide = build.CSS.split("@media (min-width:900px){", 1)[1].split("}\n@media", 1)[0]
-        grid = "grid-template-columns:16px minmax(0,1fr) 130px 330px"
-        self.assertIn(f".r-srow{{{grid}}}", wide)
-        self.assertIn(f".r-done{{{grid}}}", wide)
-        out = self.multi()
-        row = re.search(r'<a class="hv-row r-done".*?</a>', out).group(0)
-        self.assertIn("column-gap:10px", row)  # 和卡住行列距一致
-        self.assertTrue(row.endswith("</span></span></a>"))
-        self.assertIn('<span class="r-meta"', row)
-
-    def test_done_row_role_and_mid(self):
-        # 岗位列显示收尾岗位；中间一列“档位”或“档位 · 返工 N 次”，不再写“—”
-        out = self.render([self.card("a", 任务="甲完成", 状态="已完成", 当前环节="运维"),
-                           self.card("b", 任务="乙完成", 状态="已完成", 当前环节="工程师", 返工次数="2", 档位="大")])
-        rows = re.findall(r'<a class="hv-row r-done".*?</a>', out.split('<main class="pv r-main" data-p="p0"', 1)[1].split("</main>", 1)[0])
-        self.assertTrue(rows)  # 每个范围（10 条 / 7 天 / 今天）各一份
-        mids = {re.search(r'title="([^"]*完成)"', r).group(1): re.search(r'class="d-mid"[^>]*>([^<]*)<', r).group(1) for r in rows}
-        self.assertEqual(mids, {"甲完成": "中档", "乙完成": "大档 · 返工 2 次"})
-        roles = {re.search(r'title="([^"]*完成)"', r).group(1): re.search(r'class="d-role".*?</span>([^<]*)</span>', r).group(1) for r in rows}
-        self.assertEqual(roles, {"甲完成": "运维", "乙完成": "工程师"})
-        self.assertNotIn("—", "".join(rows))
-
-    def test_done_row_role_not_a_stage(self):
-        # 已完成卡不校验“当前环节”（B29）：不是岗位名时照样显示，首字取第一个字，超宽省略并带 title
-        out = self.render([self.card("a", 任务="做完了", 状态="已完成", 当前环节="完成并归档")])
-        row = re.search(r'<a class="hv-row r-done".*?</a>', out).group(0)
-        self.assertIn('class="d-role" title="完成并归档"', row)
-        self.assertIn(">完</span>", row)
-        self.assertIn("text-overflow:ellipsis", row.split('class="d-role"', 1)[1])
+    def test_old_hash_cleared(self):
+        self.assertIn("if(location.hash)try{history.replaceState(history.state,'',location.pathname+location.search);}", build.PAGE_JS)
 
 
-class RowMetaAlignTest(Base):
-    """B46：等你决定、卡住行右侧的项目 / 岗位 / 时间三列，宽屏下各行对齐在同一条竖线上。"""
+class LiveRefreshTest(PageBase):
+    """服务模式（B50）：指纹变了只取 /data 局部更新，不整页重载；滚动、展开、选中、已完成范围都保留；换位置的卡滑过去、新卡淡入。"""
 
-    def test_project_badge_fixed_width_on_wide_only(self):
-        # 岗位（84px）、时间（76px）本来就定宽；项目块原来只有 max-width，名字短时变窄、整组靠右就左右漂。宽屏下定成 140px。
-        narrow, wide = build.CSS.split("@media (min-width:900px){", 1)
-        wide = wide.split("}\n@media", 1)[0]
-        self.assertIn(".r-pb{width:140px;flex:none}", wide)
-        self.assertNotIn("r-pb", narrow)  # < 900 规则不变
-        out = self.render([self.card("a", 状态="等你决定", 等你决定="选方案"), self.card("b", 项目="Summit", 返工次数="2"),
-                           self.card("c", 项目="Marble", 返工次数="3")])
-        for cls in ("r-wrow", "r-srow"):
-            rows = re.findall(rf'<a class="hv-row {cls}".*?</a>', out)
-            self.assertTrue(rows, cls)
-            for row in rows:
-                meta = row.split('class="r-meta"', 1)[1]
-                self.assertTrue(meta.split(">", 1)[1].startswith('<span class="r-pb" title='), meta[:120])
-                self.assertIn('width:84px;flex:none;', meta)
-                self.assertIn('width:76px;flex:none;', meta)
+    def models(self):
+        cfg = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)}]}
+        cards = [self.card("a", 任务="甲", 当前环节="工程师"), self.card("b", 任务="乙", 当前环节="测试"),
+                 self.card("d", 任务="丁", 状态="已完成"), self.card("e", 项目="Birch", 任务="戊")]
+        m1 = self.model(cards, cfg, live=True, fp="fp1", link=lambda p: "/?card=" + quote(str(p), safe=""))
+        cards[0] = self.card("a", 任务="甲", 当前环节="测试", 更新时间="2026-12-07 21:00")  # 甲交给测试
+        cards.append(self.card("f", 任务="己", 当前环节="工程师"))  # 新卡
+        m2 = self.model(cards, cfg, live=True, fp="fp2", link=lambda p: "/?card=" + quote(str(p), safe=""))
+        return m1, m2
+
+    def test_poll_updates_in_place(self):
+        m1, m2 = self.models()
+        k = m1["tasks"][0]["k"]
+        detail = {"p": "Meadow", "n": "甲", "errors": [], "fields": dict(FIELDS, 任务="甲"), "fieldErr": {}, "stuck": "", "done": False, "ago": "1 小时前",
+                  "stale": False, "body": "", "raw": "", "kind": "ok", "full": k, "rel": "a/状态.md", "files": [], "now": "21:23",
+                  "tl": [{"k": "x-0", "kind": "say", "hm": "10:00", "a": "工程师", "b": "", "text": "开工", "tone": "", "tag": "", "day": "12-07 · 今天"}]}
+        detail2 = dict(detail, tl=[dict(detail["tl"][0], k="y-0", text="交给测试")] + detail["tl"])
+        steps = (
+            "click($('.psel[data-p=\"Meadow\"]'));click($('.pexp[data-p=\"Meadow\"]'));"
+            "var card=byText('a.card','甲'),sc=$('.sc');sc.scrollTop=321;click(card);await tick(5);"
+            "var before={col:card.parentNode.getAttribute('data-k'),tl:$$('.tl .fp').length};"
+            "FETCH['/fingerprint']='fp2';FETCH['/data']=NEW;FETCH['/detail']=DET2;LOG.anim=[];"
+            "document.hidden=false;(LD.visibilitychange||[]).forEach(function(f){f();});await tick(20);"
+            "var after=byText('a.card','甲');"
+            "return {before:before,same:after===card,col:after.parentNode.getAttribute('data-k'),on:after.className,scroll:$('.sc').scrollTop,"
+            "view:app.getAttribute('data-view'),exp:$('.pexp[data-p=\"Meadow\"]').getAttribute('aria-expanded'),det:txt($('.dtitle')),"
+            "tl:$$('.tl .fp').map(txt),anim:LOG.anim.map(function(a){return [a.k.slice(0,5),a.kf.length&&('opacity' in a.kf[0])?'fade':'move',a.d];}),"
+            "fetch:LOG.fetch,reload:typeof location.reload};")
+        code = f"var NEW={json.dumps(m2, ensure_ascii=False)},DET2={json.dumps(detail2, ensure_ascii=False)};" + steps
+        r = 假页面.run_page(self, m1, code, fetch={"/detail": detail})["r"]
+        self.assertEqual(r["before"], {"col": "col-工程师", "tl": 1})
+        self.assertTrue(r["same"])  # 同一个 DOM 节点搬到新列（焦点、选中跟着走）
+        self.assertEqual(r["col"], "col-测试")
+        self.assertEqual(r["on"], "card fp on")
+        self.assertEqual(r["scroll"], 321)
+        self.assertEqual((r["view"], r["exp"], r["det"]), ("project", "true", "甲"))
+        self.assertEqual(len(r["tl"]), 2)
+        self.assertEqual(r["fetch"][-3:], ["/fingerprint", "/data", "/detail?path=" + quote(k, safe="")])
+        # 假 DOM 没有排版，位置都一样，不做移动动画；新出现的卡和新时间线条目淡入（240ms），变了的数字 200ms
+        fades = [a for a in r["anim"] if a[1] == "fade"]
+        self.assertTrue(any(a[0] == "card-" for a in fades))
+        self.assertTrue(any(a[0] == "tl-y-" for a in fades))
+        self.assertTrue(all(a[2] == 240 for a in fades if a[0] in ("card-", "tl-y-", "kid-/")))
+        self.assertIn(["ch-o", "fade", 200], r["anim"])  # “未完成 N”变了：数字轻轻换上
+
+    def test_same_fingerprint_no_data_fetch(self):
+        m1, _ = self.models()
+        r = 假页面.run_page(self, m1, "(LD.visibilitychange||[]).forEach(function(f){f();});await tick(10);return txt($('.check'));",
+                         fetch={"/fingerprint": "fp1"})
+        self.assertEqual(r["log"]["fetch"], ["/fingerprint"])
+        self.assertRegex(r["r"], r"^每 30 秒检查一次 · 上次 \d\d:\d\d$")
+
+    def test_reduced_motion_no_animation(self):
+        m1, m2 = self.models()
+        r = 假页面.run_page(self, m1, f"FETCH['/data']={json.dumps(m2, ensure_ascii=False)};"
+                                   "click($('.vbtn[data-v=\"stages\"]'));(LD.visibilitychange||[]).forEach(function(f){f();});await tick(20);"
+                                   "return $$('a.card').length;", fetch={"/fingerprint": "fp2"}, reduce=True)
+        self.assertEqual(r["r"], 4)
+        self.assertEqual(r["log"]["anim"], [])
+
+    def test_range_kept_after_refresh(self):
+        m1, m2 = self.models()
+        r = 假页面.run_page(self, m1, f"FETCH['/data']={json.dumps(m2, ensure_ascii=False)};"
+                                   "click($('.vbtn[data-v=\"done\"]'));click($('[data-act=\"range\"][data-r=\"today\"]'));"
+                                   "(LD.visibilitychange||[]).forEach(function(f){f();});await tick(20);"
+                                   "return $('[data-act=\"range\"][aria-pressed=\"true\"]').getAttribute('data-r');", fetch={"/fingerprint": "fp2"})
+        self.assertEqual(r["r"], "today")
+
+    def test_detail_offline_and_gone(self):
+        m1, _ = self.models()
+        r = 假页面.run_page(self, m1, "click($('.vbtn[data-v=\"stages\"]'));click(byText('a.card','甲'));await tick(5);var a=txt($('.dstate b'));"
+                                   "FETCH['/detail']=404;click($('[data-act=\"retry\"]'));await tick(5);return [a,txt($('.dstate b'))];")
+        self.assertEqual(r["r"], ["连接不上本地服务", "这张状态卡已经不在了"])
 
 
-# ---------------------------------------------------------------- 暗色主题（B26）
+class LayoutStateTest(PageBase):
+    """三档宽度（B50）：≥ 1200 三栏；900–1199 左侧首字图标栏 + 覆盖式详情；< 900 单栏、详情全屏。"""
 
-# ---------------------------------------------------------------- 项目栏一行 + 左右翻页（B48）
+    def test_overlay_focus_and_inert(self):
+        cards = [self.card("a", 任务="甲"), self.card("b", 任务="乙", 返工次数="2")]
+        steps = ("click($('.rbtn[data-v=\"stages\"]'));var c=byText('a.card','甲');c.focus();click(c);"
+                 "var o={role:$('.det').getAttribute('role'),modal:$('.det').getAttribute('aria-modal'),focus:document.activeElement.className,"
+                 "inert:$('.mid').hasAttribute('inert'),scrim:!!$('.scrim')};click($('.scrim'));"
+                 "o.closed=!$('.det');o.back=document.activeElement===c;o.inert2=$('.mid').hasAttribute('inert');return o;")
+        r = 假页面.run_page(self, self.model(cards), steps, width=1000)
+        self.assertEqual(r["r"], {"role": "dialog", "modal": "true", "focus": "dx", "inert": True, "scrim": True,
+                                  "closed": True, "back": True, "inert2": False})
+        self.assertEqual(r["log"]["focus"][-1], {"k": "card-" + str(cards[0].path), "ps": True})  # 回到原来的卡，不滚页面
 
-# 假项目栏：滑动区屏幕左边 100、可视宽 VIEW；按钮宽 WIDTHS，间距 2，滑动区内边距 3。只用 node 跑页面脚本的项目栏部分。
+    def test_wide_detail_is_side_panel_and_column_revealed(self):
+        r = 假页面.run_page(self, self.model([self.card("a", 任务="甲", 当前环节="运维")]),
+                         "click($('.vbtn[data-v=\"stages\"]'));click(byText('a.card','甲'));"
+                         "return {role:$('.det').getAttribute('role'),inert:$('.mid').hasAttribute('inert'),scrim:!!$('.scrim'),app:app.className};")
+        self.assertEqual(r["r"], {"role": "complementary", "inert": False, "scrim": False, "app": "app has-sel"})
+        self.assertEqual(r["log"]["scrollInto"], ["col-运维"])  # 选中卡所在的列滚进视野
+
+    def test_narrow_bar_and_hidden_empty_columns(self):
+        r = self.page([self.card("a", 任务="甲")], "click($('.segt.nv button[data-v=\"stages\"]'));"
+                      "return {note:txt($('.gnote')),seg:$$('.pj-track .seg').map(function(b){return b.getAttribute('data-k');}),"
+                      "pressed:$('.segt.nv [aria-pressed=\"true\"]').getAttribute('data-v')};", width=375)
+        self.assertEqual(r["note"], "没有任务：项目负责人、产品经理、设计师、架构师、测试、运维")
+        self.assertEqual(r["seg"], ["p0", "p1"])
+        self.assertEqual(r["pressed"], "stages")
+
+    def test_focus_ring_keyboard_only(self):
+        css = build.CSS
+        self.assertIn(":focus{outline:none}:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}", css)
+        # 选中的卡是灰色描边（阴影），不是蓝色焦点框；换列（局部刷新）不会冒出蓝框
+        self.assertIn(".card.on{box-shadow:var(--sh-sel)}", css)
+        for theme in (build.THEME_LIGHT, build.THEME_DARK):
+            self.assertNotIn(theme["blue"], theme["sh-sel"])
+        self.assertIsNone(re.search(r"\.card\.on[^{]*\{[^}]*outline", css))
+        self.assertNotIn(":focus{", css.replace(":focus{outline:none}", ""))
+
+
+# 假项目栏：滑动区屏幕左边 100、可视宽 VIEW；按钮宽 WIDTHS，间距 2，滑动区内边距 3。只用 node 跑项目栏脚本 pjBar。
 PJ_HARNESS = r"""
 var SL=100,L={tr:{},sc:{},doc:{},win:{}},log=[];
 function cl(){var c={};return {toggle:function(k,v){if(v)c[k]=1;else delete c[k];},contains:function(k){return !!c[k];}};}
@@ -849,7 +958,7 @@ var document={readyState:'complete',body:{getAttribute:function(k){return attrs[
 var window={addEventListener:on(L.win),scrollTo:function(){}},location={pathname:'/',search:'',hash:''},history={state:null,replaceState:function(){}};
 var localStorage={getItem:function(){return null;},setItem:function(){}};
 function requestAnimationFrame(f){f();return 0;}
-eval(SCRIPT);
+eval(PJ);pjBar(tr);
 function st(){var v=sc.children.filter(function(c){var r=c.getBoundingClientRect();return r.left>=SL-.5&&r.right<=SL+VIEW+.5;}).map(function(c){return c._k;});
   return {x:sc._x,ov:tr.classList.contains('ov'),fl:sc.classList.contains('fl'),fr:sc.classList.contains('fr'),
     l:aL.getAttribute('aria-disabled'),r:aR.getAttribute('aria-disabled'),vis:v,
@@ -880,36 +989,24 @@ if(MODE==='mouse'){
 """
 
 
-class ProjectBarTest(Base):
-    """B48：项目栏一行，“全部”固定最左，放不下时 ‹ › 翻一屏；名字被截断才出提示。"""
-
-    def bar(self, out):
-        return out.split('<div class="pj"', 1)[1].split("</header>", 1)[0]
+class ProjectBarTest(PageBase):
+    """B48 / B49：< 900 页头的项目栏一行，“全部”固定最左，放不下时 ‹ › 翻一屏；名字被截断才出提示。B50 起只在窄屏用。"""
 
     def test_structure(self):
         names = ["Meadow", "Birch", "Summit Driftwood Marble Birch Meadow"]
         config = {"stale_days": 3, "projects": [{"name": n, "path": str(self.root / n)} for n in names]}
         cards = [self.card(f"{n}/a", source=n, 项目=n) for n in names]
-        out = self.render(cards, config, [build.Missing("Driftwood", "/nope")])
-        bar = self.bar(out)
-        track = bar.split('<div class="pj-track"', 1)[1]
-        rest = track.split('data-k="p0"', 1)[1].split("</button>", 1)[1]
-        self.assertTrue(rest.startswith(build.PJ_ARROW_L + '<div class="pj-sc">'), rest[:80])  # 全部在滑动区外、‹ 紧跟其后
-        sc = rest.split('<div class="pj-sc">', 1)[1].split("</div>", 1)[0]
-        self.assertEqual(re.findall(r'data-k="(p\d)"', sc), ["p1", "p2", "p3"])
-        self.assertTrue(sc.endswith("⚠</span></button>"))  # 目录不存在的排最后
-        self.assertTrue(track.split('<div class="pj-sc">', 1)[1].split("</div>", 1)[1].startswith(build.PJ_ARROW_R + "</div></div>"))
-        # 项目按钮不再用原生 title（改自制提示），上限 160、不收缩；目录不存在的保留 title
-        for btn in re.findall(r'<button type="button" class="seg"[^>]*>', sc):
-            self.assertIn("max-width:160px;flex:none;", btn)
-            self.assertEqual("title=" in btn, "disabled" in btn, btn)
-        self.assertEqual(sc.count('class="pj-n"'), 3)
-        for d, label in (("-1", "项目栏向左翻"), ("1", "项目栏向右翻")):
-            arrow = build.PJ_ARROW_L if d == "-1" else build.PJ_ARROW_R
-            self.assertIn(f'data-dir="{d}" aria-label="{label}" aria-disabled="true"', arrow)
-        self.assertNotIn(" disabled", build.PJ_ARROW_L + build.PJ_ARROW_R)  # 用 aria-disabled，焦点不丢
-        self.assertNotIn('<span style="flex:1;"></span>', bar)
-        self.assertNotIn("flex-wrap:wrap;padding:2px", bar)  # 不再折行
+        steps = ("var tr=$('.pj-track');return tr.children.map(function(c){return {cls:c.className,k:c.getAttribute('data-k'),dir:c.getAttribute('data-dir'),"
+                 "label:c.getAttribute('aria-label'),dis:c.getAttribute('aria-disabled'),"
+                 "kids:c.className==='pj-sc'?c.children.map(function(b){return [b.getAttribute('data-k'),b.getAttribute('title'),b.disabled,txt(b)];}):null};});")
+        r = self.page(cards, steps, config, [build.Missing("Driftwood", "/nope")], width=375)
+        self.assertEqual([c["cls"] for c in r], ["seg on", "pj-arr", "pj-sc", "pj-arr"])  # 全部在滑动区外、‹ 紧跟其后
+        self.assertEqual((r[1]["dir"], r[1]["label"], r[1]["dis"]), ("-1", "项目栏向左翻", "true"))  # 用 aria-disabled，焦点不丢
+        self.assertEqual((r[3]["dir"], r[3]["label"], r[3]["dis"]), ("1", "项目栏向右翻", "true"))
+        kids = r[2]["kids"]
+        self.assertEqual([k[0] for k in kids], ["p1", "p2", "p3", None])
+        self.assertEqual([k[1] for k in kids], [None, None, None, "找不到路径：/nope"])  # 项目按钮不用原生 title（自制提示）
+        self.assertEqual(kids[-1][2:], [True, "Driftwood⚠"])  # 目录不存在的排最后
 
     def test_css(self):
         css = build.CSS
@@ -917,23 +1014,12 @@ class ProjectBarTest(Base):
         self.assertIn(".pj-track.ov .pj-arr{display:flex}", css)
         self.assertIn('.pj-arr[aria-disabled="true"]{color:var(--fg4);', css)
         self.assertIn("@media (prefers-reduced-motion:no-preference){.pj-sc{scroll-behavior:smooth}}", css)
-        self.assertIn(".pj{min-width:100%}@media (min-width:900px){.pj{min-width:320px}}", css)
-        self.assertIn(".pj-tip{position:fixed;z-index:20;", css)
-
-    def test_script_waits_for_header(self):
-        # SCRIPT 在 <body> 开头，页头还没生成：项目栏部分等 DOMContentLoaded
-        self.assertIn("if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',pj);else pj();", build.SCRIPT)
-        out = self.render([self.card("a")])
-        body = out.split("<body", 1)[1]
-        self.assertLess(body.index("<script>"), body.index("<header"))
+        self.assertIn(".pj-tip{position:fixed;", css)
 
     def run_js(self, widths, view, sel="p0", focus=0, namew=None, mode="") -> dict:
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("本机没有 node，跳过页面脚本测试")
-        script = build.SCRIPT.replace("__MAP__", '{"全部":"p0"}').replace("__KEY__", "k").replace("__TK__", build.THEME_KEY)
+        node = 假页面.node_or_skip(self)
         namew = namew or [40] * len(widths)
-        code = (f"var SCRIPT={json.dumps(script)},WIDTHS={json.dumps(widths)},VIEW={view},SEL={json.dumps(sel)},"
+        code = (f"var PJ={json.dumps(build.PJ_JS)},WIDTHS={json.dumps(widths)},VIEW={view},SEL={json.dumps(sel)},"
                 f"FOCUS={focus},NAMEW={json.dumps(namew)},MODE={json.dumps(mode)};" + PJ_HARNESS)
         r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -974,7 +1060,7 @@ class ProjectBarTest(Base):
         self.assertEqual(ys[-1], 0)
 
     def test_selected_scrolled_in_on_load(self):
-        # 记住的是第 15 个：打开（含服务模式 30 秒重载）就瞬间滚到它，离边缘留 24
+        # 记住的是第 15 个：打开就瞬间滚到它，离边缘留 24
         out = self.run_js([100] * 18, 600, sel="p15")
         self.assertIn("p15", out["load"]["vis"])
         self.assertEqual(out["loadLog"], ["instant"])
@@ -1001,26 +1087,19 @@ class ProjectBarTest(Base):
         self.assertTrue(clicked["hidden"])  # 点击得焦点：不当作键盘聚焦
         self.assertTrue(left["hidden"])
         self.assertEqual(rehover, {"hidden": False, "text": "名10"})
-        self.assertTrue(final["hidden"])  # 原来这里一直挂着
+        self.assertTrue(final["hidden"])
 
 
 THEME_HARNESS = r"""
-var store=STORE,attrs={},dark=DARK,sets=[];
+var store=STORE,attrs={},sets=[];
 var root={getAttribute:function(k){return k in attrs?attrs[k]:null;},setAttribute:function(k,v){attrs[k]=v;}};
 var localStorage={getItem:function(k){return k in store?store[k]:null;},setItem:function(k,v){store[k]=String(v);sets.push(k);}};
-var L={};
-var body={getAttribute:function(){return null;},setAttribute:function(){}};
-var document={documentElement:root,body:body,readyState:'complete',getElementById:function(){return null;},querySelector:function(){return null;},
-  addEventListener:function(t,f){(L[t]=L[t]||[]).push(f);}};
-function matchMedia(q){return {matches:q.indexOf('dark')>=0&&dark};}
-var window={matchMedia:matchMedia,addEventListener:function(){},scrollTo:function(){}};
-var location={pathname:'/',search:'',hash:''},history={state:null,replaceState:function(){}};
+var document={documentElement:root};
 eval(HEAD);var out={afterHead:root.getAttribute('data-theme')};
-eval(SCRIPT);
-var btn={disabled:false,getAttribute:function(k){return k==='data-act'?'theme':null;}};
-function click(){(L.click||[]).forEach(function(f){f({target:{closest:function(s){return s==='button'?btn:null;}},button:0,defaultPrevented:false});});}
-click();out.click1=root.getAttribute('data-theme');out.saved1=store[TK];
-click();out.click2=root.getAttribute('data-theme');out.saved2=store[TK];
+eval(THEME);
+setTheme();out.click1=root.getAttribute('data-theme');out.saved1=store[TK];
+setTheme();out.click2=root.getAttribute('data-theme');out.saved2=store[TK];
+setTheme('dark');setTheme('dark');out.pick=root.getAttribute('data-theme');
 out.keys=sets.filter(function(k,i){return sets.indexOf(k)===i;});
 console.log(JSON.stringify(out));
 """
@@ -1034,49 +1113,58 @@ def luminance(hex_color: str) -> float:
     return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
 
 
+def blend(base: str, rgba: str) -> str:
+    """半透明颜色叠在实底上得到的颜色。"""
+    m = re.match(r"rgba\((\d+),(\d+),(\d+),([\d.]+)\)", rgba)
+    a = float(m[4])
+    return "#" + "".join(f"{round(int(base[i:i + 2], 16) * (1 - a) + int(m[j]) * a):02x}" for i, j in ((1, 1), (3, 2), (5, 3)))
+
+
 def contrast(a: str, b: str) -> float:
     la, lb = sorted((luminance(a), luminance(b)), reverse=True)
     return (la + 0.05) / (lb + 0.05)
 
 
-class ThemeTest(Base):
+class ThemeTest(PageBase):
     def test_both_themes_in_css(self):
         out = self.render([self.card("a")])
         style = out.split("<style>", 1)[1].split("</style>", 1)[0]
-        self.assertIn(":root{color-scheme:light;--bg:#f5f5f7;--fg:#1d1d1f;", style)
+        self.assertIn(":root{color-scheme:light;--bg:#f5f5f7;", style)
         self.assertNotIn("prefers-color-scheme", out)  # 默认浅色，不跟随系统（B27）
         self.assertIn(':root[data-theme="dark"]{color-scheme:dark;--bg:#1c1c1e;', style)
         self.assertEqual(set(build.THEME_LIGHT), set(build.THEME_DARK))
 
     def test_every_var_defined(self):
-        import serve  # noqa: E402  看板页 + 详情面板用到的变量都要在两套主题里有值
+        import serve  # noqa: F401  服务模式也用同一个页面
         out = self.render([self.card("a", 状态="等你决定", 等你决定="x"), self.card("b", 返工次数="3"), self.card("c", 状态="已完成")])
-        used = set(re.findall(r"var\(--([a-z0-9-]+)\)", out + serve.PANEL_CSS + serve.PANEL_SCRIPT))
-        self.assertTrue(used)
+        used = set(re.findall(r"var\(--([a-z0-9-]+)\)", out + build.LOGO))
+        self.assertTrue(len(used) > 20)
         self.assertEqual(used - set(build.THEME_LIGHT), set())
 
     def test_no_hardcoded_colors_left(self):
-        # 主题变量以外只允许：彩色图标上的白字、#8e8e93（深浅稿同色）；页头图标的颜色全走 --logo-*（B43）
-        out = self.render([self.card("a", 状态="等你决定", 等你决定="x"), self.card("b", 返工次数="3"), self.card("c", 状态="已完成")],
-                          missing=[build.Missing("Birch", "/nope")])
-        body = out.split("</head>", 1)[1]
-        self.assertEqual(set(re.findall(r"#[0-9a-fA-F]{6}\b", body)), {"#ffffff", "#8e8e93"})
-        self.assertEqual(set(re.findall(r"rgba\([^)]*\)", body)), set())
+        # 主题变量以外只允许彩色图标上的白字；页面脚本里不写颜色；页头图标的颜色全走 --logo-*（B43）
+        self.assertEqual(set(re.findall(r"#[0-9a-fA-F]{3,8}\b", build.CSS)), {"#ffffff"})
+        self.assertEqual(set(re.findall(r"rgba?\([^)]*\)", build.CSS)), set())
+        out = self.render([self.card("a")])
+        body = out.split("</head>", 1)[1].split('id="board-data">', 1)[1].split("</script>", 1)[1]
+        self.assertIsNone(re.search(r"#[0-9a-fA-F]{6}\b|rgba?\(", body))
 
     def test_logo_new_icon_uses_theme_vars(self):
-        # B43：页头图标换成定稿方案 C（深色圆角底、3×3 圆点、左上橙点），颜色只用变量
+        # B43：页头图标（深色圆角底、3×3 圆点、左上橙点），颜色只用变量；B50 起放成 <symbol>，三处用 <use> 引用
         self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", build.LOGO))
         self.assertEqual(build.LOGO.count("<circle"), 9)
         self.assertEqual(set(re.findall(r"var\(--([a-z0-9-]+)\)", build.LOGO)),
                          {"logo-bg", "logo-ring", "logo-org", "logo-dot", "logo-dim"})
         out = self.render([self.card("a")])
         self.assertEqual(out.count(build.LOGO), 1)
+        self.assertIn('<symbol id="soloco-logo"', out)
         for k in ("logo-bg", "logo-dot", "logo-dim", "logo-org"):  # 图形本身两套主题同色，和标签页图标一致
             self.assertEqual(build.THEME_LIGHT[k], build.THEME_DARK[k])
             self.assertIn(f'fill="{build.THEME_LIGHT[k]}"', build.FAVICON_SVG)
-        # 只有描边不同：浅色不描边，深色有一圈看得见的淡白边，底板不和深色页头连成一片
         self.assertEqual(build.THEME_LIGHT["logo-ring"], "rgba(255,255,255,0)")
         self.assertEqual(build.THEME_DARK["logo-ring"], "rgba(255,255,255,.22)")
+        r = self.page([self.card("a")], "return [$$('.brand use').length,$$('.rail use').length];")
+        self.assertEqual(r, [1, 1])
 
     def test_head_script_sets_theme_before_body(self):
         out = self.render([self.card("a")])
@@ -1085,65 +1173,66 @@ class ThemeTest(Base):
         self.assertIn("document.documentElement.setAttribute('data-theme',t)", head)
         self.assertLess(head.index("<style>"), head.index("<script>"))
 
-    def test_toggle_button_in_header(self):
-        out = self.render([self.card("a")])
-        header = out.split("<header", 1)[1].split("</header>", 1)[0]
-        self.assertEqual(header.count('data-act="theme"'), 1)
-        self.assertIn('aria-label="切换深色 / 浅色"', header)
-        self.assertIn("background:linear-gradient(90deg,currentColor 50%,transparent 50%)", header)
+    def test_toggle_buttons(self):
+        # 宽屏左栏底部“浅色 / 深色”分段；图标栏和窄屏页头是一个切换按钮
+        r = 假页面.run_page(self, self.model([self.card("a")]),
+                         "var o={seg:$$('.side .segt button').map(function(b){return [txt(b),b.getAttribute('aria-pressed')];})};"
+                         "click($('.side .segt button[data-t=\"dark\"]'));o.dark=document.documentElement.getAttribute('data-theme');"
+                         "o.seg2=$('.side .segt [aria-pressed=\"true\"]').getAttribute('data-t');o.rail=$('.rail .thm').getAttribute('aria-label');"
+                         "click($('.rail .thm'));o.back=document.documentElement.getAttribute('data-theme');return o;")
+        self.assertEqual(r["r"], {"seg": [["浅色", "true"], ["深色", "false"]], "dark": "dark", "seg2": "dark", "rail": "切换到浅色", "back": "light"})
+        self.assertEqual(r["store"], {"soloco-board-theme": "light"})
 
-    def run_theme(self, store: dict, dark: bool) -> dict:
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("本机没有 node，跳过页面脚本测试")
+    def run_theme(self, store: dict) -> dict:
+        node = 假页面.node_or_skip(self)
         head = build.THEME_HEAD_SCRIPT.replace("__TK__", build.THEME_KEY)
-        script = build.SCRIPT.replace("__MAP__", '{"全部":"p0"}').replace("__KEY__", "soloco-board").replace("__TK__", build.THEME_KEY)
-        code = (f"var HEAD={json.dumps(head)},SCRIPT={json.dumps(script)},STORE={json.dumps(store)},"
-                f"DARK={json.dumps(dark)},TK={json.dumps(build.THEME_KEY)};" + THEME_HARNESS)
+        theme = build.THEME_JS.replace("__TK__", build.THEME_KEY)
+        code = (f"var HEAD={json.dumps(head)},THEME={json.dumps(theme)},STORE={json.dumps(store)},TK={json.dumps(build.THEME_KEY)};" + THEME_HARNESS)
         r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
     def test_default_light_then_toggle(self):
-        # 没选过：不管系统深浅都是浅色，第一次点击切到深色（B27）
-        for dark in (True, False):
-            out = self.run_theme({}, dark=dark)
-            self.assertIsNone(out["afterHead"])  # 不写属性，CSS 默认就是浅色
-            self.assertEqual((out["click1"], out["saved1"]), ("dark", "dark"))
-            self.assertEqual((out["click2"], out["saved2"]), ("light", "light"))
-            self.assertEqual(out["keys"], ["soloco-board-theme"])  # 只写主题这一个 key
+        # 没选过：浅色（不看系统），第一次切换到深色（B27）
+        out = self.run_theme({})
+        self.assertIsNone(out["afterHead"])  # 不写属性，CSS 默认就是浅色
+        self.assertEqual((out["click1"], out["saved1"]), ("dark", "dark"))
+        self.assertEqual((out["click2"], out["saved2"]), ("light", "light"))
+        self.assertEqual(out["pick"], "dark")
+        self.assertEqual(out["keys"], ["soloco-board-theme"])  # 只写主题这一个 key
 
     def test_dark_system_unset_is_not_dark(self):
-        # 深色系统 + 没选过 → 不是深色：head 脚本不设 dark，CSS 里也没有按系统切深色的规则
-        out = self.run_theme({}, dark=True)
-        self.assertNotEqual(out["afterHead"], "dark")
         page = self.render([self.card("a")])
         self.assertNotIn("prefers-color-scheme", page)
-        self.assertNotIn("matchMedia", page)
         style = page.split("<style>", 1)[1].split("</style>", 1)[0]
         self.assertEqual(style.count("color-scheme:dark"), 1)
-        self.assertIn(':root[data-theme="dark"]{color-scheme:dark;', style)
+        self.assertNotIn("matchMedia('(prefers-color", page)
 
     def test_saved_choice_restored(self):
-        out = self.run_theme({"soloco-board-theme": "dark"}, dark=False)
-        self.assertEqual(out["afterHead"], "dark")
-        self.assertEqual(out["click1"], "light")
-        out = self.run_theme({"soloco-board-theme": "<bad>"}, dark=True)
+        out = self.run_theme({"soloco-board-theme": "dark"})
+        self.assertEqual((out["afterHead"], out["click1"]), ("dark", "light"))
+        out = self.run_theme({"soloco-board-theme": "<bad>"})
         self.assertIsNone(out["afterHead"])  # 无效值忽略，按没选过：浅色
         self.assertEqual(out["click1"], "dark")
-        out = self.run_theme({"soloco-board-theme": "light"}, dark=True)
-        self.assertEqual(out["afterHead"], "light")  # 选过浅色：深色系统下也是浅色
-        self.assertEqual(out["click1"], "dark")
+        out = self.run_theme({"soloco-board-theme": "light"})
+        self.assertEqual((out["afterHead"], out["click1"]), ("light", "dark"))
 
     def test_text_contrast(self):
-        # 正文和状态文字在两套主题里都 ≥ 4.5:1；占位灰（fg4）、蓝色按钮字照设计稿原值，不在此列
+        # 正文和状态文字在两套主题里都 ≥ 4.5:1；占位灰（fg4）照设计稿原值，不在此列
         for theme in (build.THEME_LIGHT, build.THEME_DARK):
-            for fg, bg in (("fg", "bg"), ("fg", "card"), ("fg", "lane"), ("fg2", "card"), ("fg2", "bg"), ("fg3", "card"), ("fg3", "bg"),
-                           ("red-t", "card"), ("red-t", "red-bg"), ("ask-fg", "ask-bg"), ("org-h", "ask-bg"), ("red-h", "red-bg"),
-                           ("inv-fg", "inv-bg")):
+            for fg, bg in (("fg", "bg"), ("fg", "card"), ("fg", "col"), ("fg", "side"), ("fg2", "card"), ("fg2", "bg"), ("fg2", "col"),
+                           ("fg3", "card"), ("fg3", "bg"), ("ask-ink", "ask-bg"), ("red-ink", "red-bg"), ("green-ink", "green-bg"),
+                           ("red-ink", "card"), ("inv-fg", "inv-bg"), ("blue-t", "card")):
                 self.assertGreaterEqual(contrast(theme[fg], theme[bg]), 4.5, (fg, bg, theme[fg], theme[bg]))
-        for fg, bg in (("org-t", "card"), ("org-t", "lane"), ("fg3", "lane")):  # 浅色稿原值低于 4.5，暗色要达标
-            self.assertGreaterEqual(contrast(build.THEME_DARK[fg], build.THEME_DARK[bg]), 4.5, (fg, bg))
+            # 返工 1：辅助文字（时间线时间、“最新在上”、空状态、左栏 / 列头计数）都用 fg3，连半透明底叠出来的颜色也要 ≥ 4.5
+            for bg in ("bg", "side", "col", "card", "hover", "ask-bg", "red-bg", "green-bg"):
+                self.assertGreaterEqual(contrast(theme["fg3"], theme[bg]), 4.5, ("fg3", bg))
+            for base, top in (("side", "sel"), ("bg", "seg"), ("side", "seg"), ("bg", "sel")):
+                self.assertGreaterEqual(contrast(theme["fg3"], blend(theme[base], theme[top])), 4.5, ("fg3", base, top))
+        # fg4 只留给图形和禁用的控件，不再给文字用
+        css = build.CSS
+        for rule in re.findall(r"([^{}]+)\{([^{}]*color:var\(--fg4\)[^{}]*)\}", css):
+            self.assertRegex(rule[0].strip(), r"pj-arr\[aria-disabled", rule)
 
 
 if __name__ == "__main__":

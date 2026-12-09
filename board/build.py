@@ -18,9 +18,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -28,7 +30,7 @@ import sys
 import unicodedata
 import webbrowser
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 from urllib.parse import quote
@@ -71,6 +73,7 @@ class Card:
     rework: int = 0
     source: str = ""  # config.json 里的项目名（这张卡从哪个项目目录读到的）
     field_errors: dict[str, str] = field(default_factory=dict)  # 字段 → 短原因（详情面板标红用），和 errors 同时写入
+    text: str | None = None  # 文件原文（B50：静态模式把详情嵌进页面要用）；读取失败时为 None
 
     @property
     def done(self) -> bool:
@@ -139,11 +142,11 @@ def read_card(path: Path, source: str = "") -> Card:
     # utf-8-sig：Windows 上记事本、PowerShell 5.1 存的 UTF-8 文件可能带 BOM，不去掉的话第一行就不是 ---
     text = path.read_text(encoding="utf-8-sig")
     if not text.strip():
-        return Card(path, {}, ["文件为空"], source=source)
+        return Card(path, {}, ["文件为空"], source=source, text=text)
     fields = parse_front_matter(text)
     if fields is None:
-        return Card(path, {}, ["开头缺少 --- 包住的字段区"], source=source)
-    card = Card(path, fields, source=source)
+        return Card(path, {}, ["开头缺少 --- 包住的字段区"], source=source, text=text)
+    card = Card(path, fields, source=source, text=text)
     fe = card.field_errors
     missing = [key for key in REQUIRED if not fields.get(key)]
     if missing:
@@ -243,30 +246,28 @@ def initial(name: str, two: bool = False) -> str:
 
 
 def project_initials(names: list[str]) -> dict[str, str]:
-    """项目方块里的字：默认取首字；首字相同的项目都改用前两个字（设计确认 Q3）。"""
+    """项目方块里的字：默认取首字；首字相同的项目都改用两个字（设计确认 Q3）：
+    名字有第二个词时取“首字 + 第二个词的首字”（Meadow 官网 → M官，B50 设计），否则取前两个字（Meadow → Me）。"""
     groups: dict[str, list[str]] = {}
     for name in names:
         groups.setdefault(initial(name), []).append(name)
     result = {}
     for key, members in groups.items():
         for name in members:
-            result[name] = initial(name, two=len(members) > 1)
+            words = name.split()
+            if len(members) > 1 and len(words) > 1:
+                result[name] = initial(name) + words[1][0]
+            else:
+                result[name] = initial(name, two=len(members) > 1)
     return result
 
 
-# ---------------------------------------------------------------- 视图模型
+# ---------------------------------------------------------------- 数据模型（B50）
+# 页面改成“Python 算数据、页面脚本画三栏”：卡住、等你决定、格式有误、时间线解析都在这里算，
+# 页面脚本只负责显示和局部刷新。模型以 JSON 嵌进页面（服务模式另有 GET /data 返回同一份）。
 
 TIER_SIZE = {"小": 1, "中": 2, "大": 3}
-STATUS_ICON = {
-    "待开始": ("#8e8e93", "0%", "dashed"),
-    "进行中": ("var(--blue)", "50%", "solid"),
-    "等你决定": ("var(--orange)", "100%", "solid"),
-    "返工中": ("var(--red)", "25%", "solid"),
-    "已完成": ("var(--green)", "100%", "solid"),
-}
-COLUMN_ORDER = {"返工中": 0, "进行中": 1, "待开始": 2}
-SEP = "1px solid var(--sep)"
-PANEL_SHADOW = "var(--sh-panel)"
+LEAD_SECTOR = "lead"  # 项目负责人不属于任何板块；详情“板块”一格显示为“协调”
 
 
 @dataclass
@@ -286,7 +287,7 @@ class Task:
     done: bool
     reasons: list[str]
     pi: str
-    href: str  # 卡片链接：静态模式是 file://，服务模式由 serve.py 给出
+    href: str  # 卡片链接：静态模式 ?card=…，服务模式 /?card=…（serve.py 给出）
 
     @property
     def stuck(self) -> bool:
@@ -305,16 +306,12 @@ class Task:
         return str(self.card.path)
 
     @property
-    def time_short(self) -> str:
-        return self.u[5:]
-
-    @property
     def ago(self) -> str:
         return ago_text(self.mins)
 
 
 def ago_text(mins: int) -> str:
-    """相对时间文字（看板卡片和详情面板共用）：mins = 距更新时间的分钟数。"""
+    """相对时间文字（卡片和详情共用）：mins = 距更新时间的分钟数。"""
     if mins >= 1440:
         return f"{mins // 1440} 天前"
     if mins >= 60:
@@ -322,8 +319,13 @@ def ago_text(mins: int) -> str:
     return f"{max(mins, 1)} 分钟前"
 
 
+def static_link(path: Path) -> str:
+    """静态模式卡片链接：同一个页面带 card 参数（Cmd / 中键新标签页打开也能直接弹出详情）。"""
+    return "?card=" + quote(str(path), safe="")
+
+
 def make_task(card: Card, now: datetime, stale_days: int, initials: dict[str, str],
-              link: Callable[[Path], str] = file_href) -> Task:
+              link: Callable[[Path], str] = static_link) -> Task:
     f = card.fields
     dt = card.updated or now
     mins = int((now - dt).total_seconds() // 60)
@@ -335,374 +337,160 @@ def make_task(card: Card, now: datetime, stale_days: int, initials: dict[str, st
     )
 
 
-# ---------------------------------------------------------------- HTML 片段
-# 结构和内联样式数值照抄看板设计稿（Board.dc.html，设计稿不进仓库）；随宽度变化的部分用 class + @media。
-
-SEG_TRACK = "display:inline-flex;padding:2px;border-radius:7px;background:var(--seg-track);gap:2px;"
-SEG_BTN = "appearance:none;border:0;height:22px;border-radius:5px;font:inherit;font-size:12px;font-weight:500;"
-PROJ_SQ16 = "width:16px;height:16px;border-radius:4px;background:var(--chip);color:var(--fg2);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;"
-
-# 页头图标（B43 换成定稿方案 C）：深色圆角底、3×3 圆点、左上橙点，图形照 board/设计稿/icon/favicon.svg（设计稿不进仓库）。
-# 颜色都走主题变量（logo-*），两套主题取值相同，只有描边 --logo-ring 不同：浅色不描边，深色加一圈淡白边，
-# 免得深色底板和深色页头连成一片（做法同官网页头 .ring）。
-LOGO = (
-    '<svg viewBox="0 0 100 100" width="28" height="28" aria-hidden="true" focusable="false" style="display:block;flex:none;">'
-    '<rect width="100" height="100" rx="22" style="fill:var(--logo-bg)"></rect>'
-    '<rect x="1.5" y="1.5" width="97" height="97" rx="20.5" style="fill:none;stroke:var(--logo-ring);stroke-width:3"></rect>'
-    '<circle cx="28" cy="28" r="7.5" style="fill:var(--logo-org)"></circle>'
-    '<g style="fill:var(--logo-dot)"><circle cx="50" cy="28" r="7.5"></circle><circle cx="72" cy="28" r="7.5"></circle>'
-    '<circle cx="28" cy="50" r="7.5"></circle><circle cx="72" cy="50" r="7.5"></circle>'
-    '<circle cx="28" cy="72" r="7.5"></circle><circle cx="50" cy="72" r="7.5"></circle></g>'
-    '<g style="fill:var(--logo-dim)"><circle cx="50" cy="50" r="7.5"></circle><circle cx="72" cy="72" r="7.5"></circle></g></svg>'
-)
-
-# 标签页图标：和上面 LOGO 同形同色，原样用定稿 SVG（不描边），内联成 data URI，不引用外部文件。
-FAVICON_SVG = (
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#161618"/>'
-    '<circle cx="28" cy="28" r="7.5" fill="#ff9500"/><circle cx="50" cy="28" r="7.5" fill="#ffffff"/>'
-    '<circle cx="72" cy="28" r="7.5" fill="#ffffff"/><circle cx="28" cy="50" r="7.5" fill="#ffffff"/>'
-    '<circle cx="50" cy="50" r="7.5" fill="#5c5c60"/><circle cx="72" cy="50" r="7.5" fill="#ffffff"/>'
-    '<circle cx="28" cy="72" r="7.5" fill="#ffffff"/><circle cx="50" cy="72" r="7.5" fill="#ffffff"/>'
-    '<circle cx="72" cy="72" r="7.5" fill="#5c5c60"/></svg>'
-)
-FAVICON_LINK = f'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{quote(FAVICON_SVG, safe="")}">'
+def sector_of(role: str) -> str:
+    if role == LEAD:
+        return LEAD_SECTOR
+    for name, roles in SECTORS:
+        if role in roles:
+            return name
+    return ""
 
 
-_CHEV = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false" style="display:block;"><path d="{d}" style="fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round"></path></svg>'
-PJ_ARROW_L = '<button type="button" class="pj-arr" data-dir="-1" aria-label="项目栏向左翻" aria-disabled="true">' + _CHEV.format(d="M7.5 2.5 4 6l3.5 3.5") + '</button>'
-PJ_ARROW_R = '<button type="button" class="pj-arr" data-dir="1" aria-label="项目栏向右翻" aria-disabled="true">' + _CHEV.format(d="M4.5 2.5 8 6l-3.5 3.5") + '</button>'
+# ---------------------------------------------------------------- 进展记录 → 接力时间线（设计第 6 节）
+
+_ROLE_ALT = "|".join(re.escape(r) for r in sorted([*STAGES, *LEGACY_STAGES], key=len, reverse=True))
+# 新写法：MM-DD HH:MM 岗位A → 岗位B：内容（交接）／ MM-DD HH:MM 岗位：内容（发言）。行首的列表符号先去掉。
+TL_NEW = re.compile(rf"^(\d{{2}})-(\d{{2}})[ \t]+(\d{{2}}):(\d{{2}})[ \t]+({_ROLE_ALT})"
+                    rf"(?:[ \t]*(?:→|->)[ \t]*({_ROLE_ALT}))?[ \t]*[：:][ \t]*(.*)$")
+# 旧写法：(YYYY-)MM-DD( HH:MM)：内容
+TL_OLD = re.compile(r"^(?:(\d{4})-)?(\d{2})-(\d{2})(?:[ \t]+(\d{2}):(\d{2}))?[ \t]*[：:][ \t]*(.*)$")
+TL_MARK = re.compile(r"^\s*(?:[-*+]|\d{1,3}[.、)])[ \t]+")
+TL_TONES = (("red", re.compile("返工|卡住|打回")), ("green", re.compile("验收通过|已完成")), ("orange", re.compile("等你决定")))
+DAYS_IN = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
 
-def pi_cls(pi: str) -> str:
-    return ' class="pi2"' if len(pi) > 1 else ""
+def _valid_day(year: str | None, mo: str, d: str) -> bool:
+    m, day = int(mo), int(d)
+    if not 1 <= m <= 12 or day < 1 or (year is not None and int(year) < 1):  # 0000 年不是日期（返工 2）
+        return False
+    if m == 2 and year is not None:
+        y = int(year)
+        return day <= (29 if (y % 4 == 0 and y % 100 != 0) or y % 400 == 0 else 28)
+    return day <= DAYS_IN[m - 1]
 
 
-def proj_badge16(t: Task) -> str:
-    return (
-        f'<span class="r-pb" title="{esc(t.p)}" style="display:inline-flex;align-items:center;gap:6px;max-width:140px;min-width:0;">'
-        f'<span{pi_cls(t.pi)} style="{PROJ_SQ16}">{esc(t.pi)}</span>'
-        f'<span class="d-pname" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(t.p)}</span></span>'
-    )
+def _valid_clock(hh: str | None, mm: str | None) -> bool:
+    return hh is None or (int(hh) <= 23 and int(mm) <= 59)
 
 
-def role_badge(t: Task) -> str:
-    return (
-        '<span class="d-role" style="display:inline-flex;align-items:center;gap:5px;width:84px;flex:none;">'
-        '<span style="width:16px;height:16px;border-radius:50%;background:var(--card);box-shadow:0 0 0 .5px var(--ring20);color:var(--fg2);font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;">'
-        f'{esc(ROLE_INITIAL[t.r])}</span>{esc(t.r)}</span>'
-    ) if t.r in ROLE_INITIAL else (
-        # 已完成卡不校验“当前环节”（B29），可能不是岗位名：首字取第一个字，名字超宽省略（B48 已完成行加了岗位列）
-        '<span class="d-role" title="' + esc(t.r) + '" style="display:inline-flex;align-items:center;gap:5px;width:84px;flex:none;min-width:0;">'
-        '<span style="width:16px;height:16px;border-radius:50%;background:var(--card);box-shadow:0 0 0 .5px var(--ring20);color:var(--fg2);font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">'
-        f'{esc(t.r[:1])}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(t.r)}</span></span>'
-    )
+def _tone(text: str) -> tuple[str, str]:
+    for name, rx in TL_TONES:
+        if rx.search(text):
+            if name == "red":
+                return name, "卡住" if "卡住" in text else "返工"
+            if name == "green":
+                return name, "已完成" if "已完成" in text else "通过"
+            return name, "等你决定"
+    return "", ""
 
 
-def row_meta(t: Task) -> str:
-    return (
-        '<span class="r-meta" style="display:flex;align-items:center;gap:10px;font-size:12px;color:var(--fg3);min-width:0;">'
-        f'{proj_badge16(t)}{role_badge(t)}'
-        f'<span style="width:76px;flex:none;text-align:right;font-variant-numeric:tabular-nums;">{esc(t.time_short)}</span></span>'
-    )
+def parse_timeline(body: str, now: datetime) -> list[dict]:
+    """状态卡正文 → 时间线条目，按天分组、新的日子在上（组内按文件里的顺序倒过来），每条带所在日的分组标题。
 
-
-def ring(t: Task, size: int) -> str:
-    color, fill, dash = STATUS_ICON[t.st]
-    if size == 16:
-        outer = f"width:16px;height:16px;border-radius:50%;border:1.5px {dash} {color};box-sizing:border-box;padding:2px;"
-    else:
-        outer = f"width:12px;height:12px;border-radius:50%;border:1.5px {dash} {color};box-sizing:border-box;padding:1.5px;flex:none;"
-    return (
-        f'<span style="{outer}"><span style="display:block;width:100%;height:100%;border-radius:50%;'
-        f'background:conic-gradient({color} {fill}, transparent 0);"></span></span>'
-    )
-
-
-def wait_row(t: Task, i: int) -> str:
-    also = ""
-    if t.stuck:
-        also = (
-            '<span style="flex:none;font-size:11px;line-height:18px;padding:0 6px;border-radius:9px;background:var(--red-bg);color:var(--red-t);">'
-            f'也卡住：<span>{esc(t.reason)}</span></span>'
-        )
-    return (
-        f'<a class="hv-row r-wrow" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;column-gap:10px;row-gap:6px;align-items:center;padding:10px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:var(--fg);">'
-        '<span style="width:16px;height:16px;border-radius:50%;border:1.5px solid var(--orange);box-sizing:border-box;padding:2px;"><span style="display:block;width:100%;height:100%;border-radius:50%;background:var(--orange);"></span></span>'
-        '<span style="display:flex;align-items:center;gap:8px;min-width:0;">'
-        f'<span title="{esc(t.n)}" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(t.n)}</span>{also}</span>'
-        f'{row_meta(t)}'
-        f'<span style="grid-column:2 / -1;font-size:13px;color:var(--ask-fg);background:var(--ask-bg);border-radius:6px;padding:7px 10px;text-wrap:pretty;">{esc(t.ask)}</span>'
-        '</a>'
-    )
-
-
-def stuck_row(t: Task, i: int) -> str:
-    return (
-        f'<a class="hv-row r-srow" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;column-gap:10px;row-gap:4px;align-items:center;padding:10px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:var(--fg);">'
-        f'{ring(t, 16)}'
-        f'<span title="{esc(t.n)}" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(t.n)}</span>'
-        f'<span class="r-mcol" style="font-size:12px;font-weight:600;color:var(--red-t);white-space:nowrap;">{esc(t.reason)}</span>'
-        f'{row_meta(t)}'
-        '</a>'
-    )
-
-
-def section_head(icon: str, title: str, title_color: str, num: object, num_color: str, note: str, tail: str = "") -> str:
-    color = f"color:{title_color};" if title_color else ""
-    return (
-        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 4px;">'
-        f'{icon}<span style="font-size:15px;font-weight:600;{color}">{esc(title)}</span>'
-        f'<span style="font-size:15px;font-weight:600;color:{num_color};font-variant-numeric:tabular-nums;">{esc(num)}</span>'
-        f'<span style="font-size:12px;color:var(--fg3);">{note}</span>{tail}</div>'
-    )
-
-
-def board_card(t: Task, extra_cls: str = "") -> str:
-    on, off = "var(--fg2)", "var(--off)"
-    z = TIER_SIZE[t.s]
-    b2, b3 = (on if z >= 2 else off), (on if z >= 3 else off)
-    rework = f"返工 {t.rw}" if t.rw > 0 else ""
-    cls = f"hv-card{(' ' + extra_cls) if extra_cls else ''}"
-    return (
-        f'<a class="{cls}" href="{esc(t.href)}" title="{esc(t.path)}" style="display:flex;flex-direction:column;gap:6px;background:var(--card);border-radius:8px;padding:8px 10px;text-decoration:none;color:var(--fg);box-shadow:var(--sh-card);min-width:0;">'
-        '<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--fg3);min-width:0;">'
-        f'<span{pi_cls(t.pi)} style="width:14px;height:14px;border-radius:4px;background:var(--chip);color:var(--fg2);font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(t.pi)}</span>'
-        f'<span title="{esc(t.p)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">{esc(t.p)}</span>'
-        f'<span title="{esc(t.s)}档" style="flex:none;display:flex;align-items:flex-end;gap:1.5px;height:10px;">'
-        f'<span style="width:3px;height:4px;border-radius:1px;background:{on};"></span>'
-        f'<span style="width:3px;height:7px;border-radius:1px;background:{b2};"></span>'
-        f'<span style="width:3px;height:10px;border-radius:1px;background:{b3};"></span></span></div>'
-        f'<div title="{esc(t.n)}" style="font-size:13px;line-height:1.4;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">{esc(t.n)}</div>'
-        '<div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--fg3);min-width:0;">'
-        f'{ring(t, 12)}<span style="white-space:nowrap;">{esc(t.st)}</span>'
-        f'<span style="font-weight:600;color:var(--red-t);white-space:nowrap;">{esc(rework)}</span><span style="flex:1;"></span>'
-        f'<span title="{esc(t.u)}" style="color:#8e8e93;font-variant-numeric:tabular-nums;white-space:nowrap;">{esc(t.ago)}</span></div>'
-        '</a>'
-    )
-
-
-@dataclass
-class Column:
-    role: str
-    count: int
-    refs: list[dict]
-    reg: list[Task]
-    is_max: bool
-    waits: int
-    stuck_n: int
-    max_n: int
-
-
-Groups = list[tuple[str, list[str]]]  # [(板块名, [岗位名…])]，第一组开头是项目负责人
-
-
-def board_groups(tasks: list[Task]) -> Groups:
-    """“按环节”要显示的分组（B34）：只显示有卡的板块，项目负责人放在第一组开头、不重复。
-
-    板块“有卡” = 有任何一张卡（含已完成）的当前环节属于这个板块；已完成卡写“完成”等非岗位名不算，
-    只在项目负责人手上的卡也不算。一个板块都没有卡时按只有开发处理，和 B34 之前的页面逐字节一致。
+    一行一条，空行跳过，``` 行跳过。认得出的新写法记为交接（hand）或发言（say）；旧写法和其余任何行都是
+    普通条目（plain），认不出时间的时间写“—”，归到“未注明时间”。不报错。正文原样返回，由页面用 textContent 显示。
+    key = 行内容的摘要 + 同样内容第几次出现，追加新行时旧条目的 key 不变（刷新时只有新条目淡入）。
     """
-    roles = {t.r for t in tasks}
-    used = [(name, rs) for name, rs in SECTORS if roles & set(rs)] or [SECTORS[0]]
-    return [(name, ([LEAD] if i == 0 else []) + rs) for i, (name, rs) in enumerate(used)]
+    seen: dict[str, int] = {}
+    items = []
+    for raw in (body or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("```"):
+            continue
+        n = seen.get(line, 0)
+        seen[line] = n + 1
+        key = hashlib.sha1(line.encode("utf-8")).hexdigest()[:10] + f"-{n}"
+        text = TL_MARK.sub("", line, count=1).strip() or line
+        e = {"k": key, "kind": "plain", "md": "", "year": None, "hm": "—", "a": "", "b": "", "text": text}
+        m = TL_NEW.match(text)
+        if m and _valid_day(None, m[1], m[2]) and _valid_clock(m[3], m[4]):
+            a, b = LEGACY_STAGES.get(m[5], m[5]), LEGACY_STAGES.get(m[6], m[6]) if m[6] else ""
+            e.update(kind="hand" if b else "say", md=f"{m[1]}-{m[2]}", hm=f"{m[3]}:{m[4]}", a=a, b=b, text=m[7])
+        else:
+            m = TL_OLD.match(text)
+            if m and _valid_day(m[1], m[2], m[3]) and _valid_clock(m[4], m[5]):
+                e.update(md=f"{m[2]}-{m[3]}", year=m[1], hm=f"{m[4]}:{m[5]}" if m[4] else "—", text=m[6])
+        e["tone"], e["tag"] = _tone(e["text"])
+        items.append(e)
+    # 分组（B50 返工 1）：有日期的按天归组，每天只出现一次，新的日子在上；认不出日期的统一放最下面的“未注明时间”组。
+    # 组内保持原文相对顺序的倒序。
+    # 年份（返工 2）：没写年份的先拼成今年的完整日期，比“今天 + 1 天”的完整日期晚才往前退一年（1 月初看去年 12 月的记录）。
+    # 不带年份的 02-29 在平年里不存在：一直往前退到最近一个“有 2-29、又不晚于明天”的年份，不报错。
+    today_d = now.date()
+    tomorrow = today_d + timedelta(days=1)
+    groups: dict[tuple, list[dict]] = {}
+    for e in reversed(items):
+        md, year = e.pop("md"), e.pop("year")
+        if not md:
+            key, day = (0, ""), "未注明时间"
+        else:
+            mo, dd = int(md[:2]), int(md[3:])
+            if year:
+                d = date(int(year), mo, dd)
+            else:
+                y = now.year
+                while True:
+                    if _valid_day(str(y), md[:2], md[3:]) and date(y, mo, dd) <= tomorrow:
+                        break
+                    y -= 1
+                d = date(y, mo, dd)
+            key = (1, d.isoformat())
+            if d == today_d:
+                day = md + " · 今天"
+            elif d == today_d - timedelta(days=1):
+                day = md + " · 昨天"
+            elif d.year != now.year:
+                day = d.isoformat()
+            else:
+                day = md
+        e["day"] = day
+        groups.setdefault(key, []).append(e)
+    return [e for key in sorted(groups, reverse=True) for e in groups[key]]
 
 
-def build_columns(tasks: list[Task], ids: dict[str, str], roles: list[str] | None = None) -> list[Column]:
-    """roles = 要显示的列（按顺序）；不给时是项目负责人 + 开发板块，和 B34 之前一样。"""
-    per = []
-    for role in roles or [LEAD] + SECTORS[0][1]:
-        own = [t for t in tasks if t.r == role and not t.is_wait]
-        waits = [t for t in tasks if t.is_wait] if role == LEAD else []
-        per.append((role, own, waits, len(own) + len(waits)))
-    max_n = max([0] + [p[3] for p in per])
-    cols = []
-    for role, own, waits, count in per:
-        stuck_own = [t for t in own if t.stuck]
-        refs = [
-            {"n": t.n, "anchor": ids["wait"], "tag": "等你决定", "dot": "var(--orange)", "tc": "var(--org-t)", "side": "等你决定" if t.r == role else t.r}
-            for t in waits
-        ] + [
-            {"n": t.n, "anchor": ids["stuck"], "tag": "卡住", "dot": "var(--red)", "tc": "var(--red-t)", "side": "卡住 ↑"}
-            for t in stuck_own
-        ]
-        reg = sorted((t for t in own if not t.stuck), key=lambda t: (COLUMN_ORDER.get(t.st, 9), -t.dt.timestamp()))
-        cols.append(Column(role, count, refs, reg, max_n >= 2 and count == max_n, len(waits), len(stuck_own), max_n))
-    return cols
+def split_body(text: str) -> str:
+    """状态卡正文：字段区（两行 --- 之间）后面的部分。没有字段区时返回空串。"""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return ""
+    for i, line in enumerate(lines[1:], 1):
+        if line.strip() == "---":
+            return "\n".join(lines[i + 1:]).strip("\n")
+    return ""
 
 
-def col_head_parts(c: Column) -> dict[str, str]:
-    av_bg = "var(--inv-bg)" if c.is_max else "var(--card)"
-    av_fg = "var(--inv-fg)" if c.is_max else ("var(--fg2)" if c.count else "var(--fg4)")
-    name_fg = "var(--fg)" if c.count else "var(--fg4)"
-    num_fg = ("var(--fg)" if c.is_max else "var(--fg3)") if c.count else "var(--mute)"
-    num_w = "700" if c.is_max else "400"
-
-    def pc(n: int) -> str:
-        if not c.max_n:
-            return "0%"
-        v = n / c.max_n * 100  # 与 JS 的数字转字符串一致
-        return f"{int(v) if v == int(v) else repr(v)}%"
-
-    avatar = (
-        f'<span style="width:20px;height:20px;border-radius:50%;background:{av_bg};color:{av_fg};box-shadow:0 0 0 .5px var(--ring15);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(ROLE_INITIAL[c.role])}</span>'
-    )
-    num = f'<span style="color:{num_fg};font-variant-numeric:tabular-nums;font-weight:{num_w};">{c.count}</span>'
-    bar_inner = (
-        f'<span style="width:{pc(c.waits)};background:var(--orange);"></span>'
-        f'<span style="width:{pc(c.stuck_n)};background:var(--red);"></span>'
-        f'<span style="width:{pc(c.count - c.waits - c.stuck_n)};background:var(--other);"></span>'
-    )
-    note = f'<span style="font-size:11px;color:var(--org-t);"><span>含等你决定 {c.waits}（停在各环节）</span></span>' if c.waits else ""
-    return {"avatar": avatar, "name_fg": name_fg, "num": num, "bar": bar_inner, "note": note}
-
-
-def more_button(n: int, style: str, cls: str = "") -> str:
-    return (
-        f'<button type="button" class="tb{(" " + cls) if cls else ""}" data-act="more" style="{style}">'
-        f'<span class="lb-more">还有 {n} 张 ›</span><span class="lb-less">收起</span></button>'
-    )
-
-
-def group_title(name: str) -> str:
-    return f'<div style="font-size:12px;font-weight:600;color:var(--fg2);padding:0 4px;">{esc(name)}</div>'
-
-
-def split_groups(cols: list[Column], groups: Groups) -> list[tuple[str, list[Column]]]:
-    out, i = [], 0
-    for name, roles in groups:
-        out.append((name, cols[i:i + len(roles)]))
-        i += len(roles)
-    return out
-
-
-def cols_board(parts: list[tuple[str, list[Column]]], min_h: str) -> str:
-    """宽屏：每组一行网格。只有一组时不加小标题，结构和 B34 之前一样。"""
-    if len(parts) == 1:
-        return cols_grid(parts[0][1], min_h, ' class="only-l"')
-    out = ['<div class="only-l" style="display:flex;flex-direction:column;gap:12px;">']
-    for name, cols in parts:
-        out.append(f'<div data-sector="{esc(name)}" style="display:flex;flex-direction:column;gap:6px;">{group_title(name)}{cols_grid(cols, min_h)}</div>')
-    out.append("</div>")
-    return "".join(out)
-
-
-def cols_grid(cols: list[Column], min_h: str, cls: str = "") -> str:
-    out = [f'<div{cls} style="display:grid;grid-template-columns:repeat({len(cols)},minmax(0,1fr));gap:8px;align-items:start;">']
-    for c in cols:
-        h = col_head_parts(c)
-        badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:var(--inv-fg);background:var(--inv-bg);border-radius:8px;padding:0 6px;white-space:nowrap;">最多</span>' if c.is_max else ""
-        out.append(
-            f'<div class="fold" style="background:var(--lane);border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:6px;min-width:0;min-height:{min_h};box-sizing:border-box;">'
-            '<div style="padding:5px 5px 3px;display:flex;flex-direction:column;gap:6px;">'
-            f'<div style="display:flex;align-items:center;gap:6px;">{h["avatar"]}'
-            f'<span style="font-weight:600;color:{h["name_fg"]};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">{esc(c.role)}</span>'
-            f'{h["num"]}<span style="flex:1;"></span>{badge}</div>'
-            f'<div style="height:3px;border-radius:2px;background:var(--track);display:flex;overflow:hidden;">{h["bar"]}</div>{h["note"]}</div>'
-        )
-        for r in c.refs:
-            out.append(
-                f'<a class="hv-ref" href="#{esc(r["anchor"])}" title="{esc(r["n"])}（{esc(r["tag"])}，见上方）" style="display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px dashed var(--mute);border-radius:6px;font-size:12px;color:var(--fg2);text-decoration:none;min-width:0;">'
-                f'<span style="width:6px;height:6px;border-radius:50%;flex:none;background:{r["dot"]};"></span>'
-                f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">{esc(r["n"])}</span>'
-                f'<span style="flex:none;font-size:11px;color:{r["tc"]};white-space:nowrap;">{esc(r["side"])}</span></a>'
-            )
-        for i, t in enumerate(c.reg):
-            out.append(board_card(t, "f6" if i >= 6 else ""))
-        if c.count == 0:
-            out.append('<div style="font-size:12px;color:var(--fg4);padding:2px 5px 4px;">无</div>')
-        if len(c.reg) > 6:
-            out.append(more_button(len(c.reg) - 6, "appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font:inherit;font-size:12px;font-weight:500;color:var(--blue);cursor:pointer;text-align:left;"))
-        out.append("</div>")
-    out.append("</div>")
-    return "".join(out)
-
-
-def lanes_board(parts: list[tuple[str, list[Column]]]) -> str:
-    """中窄屏：竖排泳道。多组时每组前加小标题（同一列竖排，不挤）；只有一组时结构和 B34 之前一样。"""
-    out = ['<div class="only-ml" style="display:flex;flex-direction:column;gap:6px;">']
-    btn = "align-self:flex-start;appearance:none;border:0;background:transparent;border-radius:6px;padding:4px 6px;font:inherit;font-size:12px;font-weight:500;color:var(--blue);cursor:pointer;"
-    multi = len(parts) > 1
-    for gi, (name, cols) in enumerate(parts):
-        if multi:
-            out.append(f'<div data-sector="{esc(name)}" style="padding-top:{"0" if gi == 0 else "6px"};">{group_title(name)}</div>')
-        out.extend(lane(c, btn) for c in cols)
-    out.append("</div>")
-    return "".join(out)
-
-
-def lane(c: Column, btn: str) -> str:
-    out = []
-    h = col_head_parts(c)
-    badge = '<span style="font-size:10px;line-height:16px;font-weight:600;color:var(--inv-fg);background:var(--inv-bg);border-radius:8px;padding:0 6px;">最多</span>' if c.is_max else ""
-    out.append(
-        '<div class="fold r-lane" style="display:grid;gap:10px 12px;background:var(--lane);border-radius:10px;padding:10px;align-items:start;">'
-        '<div style="display:flex;flex-direction:column;gap:6px;padding:2px 2px 0;">'
-        f'<div style="display:flex;align-items:center;gap:6px;">{h["avatar"]}<span style="font-weight:600;color:{h["name_fg"]};">{esc(c.role)}</span>{h["num"]}{badge}</div>'
-        f'<div style="height:3px;border-radius:2px;background:var(--track);display:flex;overflow:hidden;max-width:200px;">{h["bar"]}</div>{h["note"]}</div>'
-        '<div style="display:flex;flex-direction:column;gap:8px;min-width:0;">'
-    )
-    if c.refs:
-        out.append('<div style="display:flex;flex-wrap:wrap;gap:6px;">')
-        for r in c.refs:
-            out.append(
-                f'<a class="hv-ref" href="#{esc(r["anchor"])}" title="{esc(r["n"])}（{esc(r["tag"])}，见上方）" style="display:flex;align-items:center;gap:6px;max-width:260px;padding:3px 8px;border:1px dashed var(--mute);border-radius:6px;font-size:12px;color:var(--fg2);text-decoration:none;">'
-                f'<span style="width:6px;height:6px;border-radius:50%;flex:none;background:{r["dot"]};"></span>'
-                f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(r["n"])}</span>'
-                f'<span style="flex:none;font-size:11px;color:{r["tc"]};">{esc(r["side"])}</span></a>'
-            )
-        out.append("</div>")
-    if c.reg:
-        out.append('<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;">')
-        for i, t in enumerate(c.reg):
-            cls = " ".join(x for x in ("f6" if i >= 6 else "", "f8" if i >= 8 else "") if x)
-            out.append(board_card(t, cls))
-        out.append("</div>")
-    if c.count == 0:
-        out.append('<div style="font-size:12px;color:var(--fg4);padding-top:2px;">无</div>')
-    if len(c.reg) > 6:
-        out.append(more_button(len(c.reg) - 6, btn, "only-s"))
-    if len(c.reg) > 8:
-        out.append(more_button(len(c.reg) - 8, btn, "only-m"))
-    out.append("</div></div>")
-    return "".join(out)
-
-
-def one_board(tasks: list[Task], ids: dict[str, str], min_h: str, groups: Groups, title: str = "", pi: str = "", sub: str = "", first: bool = True) -> str:
-    # “最多”按所有显示的列一起比
-    parts = split_groups(build_columns(tasks, ids, [r for _, rs in groups for r in rs]), groups)
-    head = ""
-    if title:
-        head = (
-            f'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 4px 0;border-top:{"0" if first else "1px solid var(--line)"};">'
-            f'<span{pi_cls(pi)} style="width:20px;height:20px;border-radius:5px;background:var(--chip);color:var(--fg2);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;">{esc(pi)}</span>'
-            f'<span title="{esc(title)}" style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:480px;">{esc(title)}</span>'
-            f'<span style="font-size:12px;color:var(--fg3);">{esc(sub)}</span></div>'
-        )
-    return f'<div style="display:flex;flex-direction:column;gap:10px;">{head}{cols_board(parts, min_h)}{lanes_board(parts)}</div>'
-
-
-def stat_cell(label: str, n: int, href: str, kind: str) -> str:
-    if kind == "wait" and n:
-        bg, sh, dot, lc, fg = "var(--ask-bg)", "0 0 0 1px var(--wait-bd)", "var(--orange)", "var(--org-h)", "var(--org-t)"
-    elif kind == "stuck" and n:
-        bg, sh, dot, lc, fg = "var(--red-bg)", "0 0 0 1px var(--red-bd)", "var(--red)", "var(--red-h)", "var(--red-t)"
-    elif kind in ("wait", "stuck"):
-        bg, sh, dot, lc, fg = "var(--card)", PANEL_SHADOW, "var(--off)", "var(--fg3)", "var(--mute)"
-    else:
-        dot = "var(--blue)" if kind == "open" else "var(--green)"
-        bg, sh, lc, fg = "var(--card)", PANEL_SHADOW, "var(--fg3)", ("var(--fg)" if n else "var(--mute)")
-    return (
-        f'<a class="hv-stat" href="{esc(href)}" style="display:flex;flex-direction:column;gap:6px;padding:12px 16px;border-radius:12px;background:{bg};box-shadow:{sh};text-decoration:none;min-width:0;">'
-        f'<span style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:{lc};"><span style="width:8px;height:8px;border-radius:50%;background:{dot};"></span>{esc(label)}</span>'
-        f'<span style="font-size:28px;line-height:1.1;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:{fg};">{n}</span></a>'
-    )
+def detail_data(card: Card, text: str | None, now: datetime, stale_days: int) -> dict:
+    """详情要的数据（静态模式嵌进页面，服务模式 /detail 返回，两边同一个函数）。
+    格式错误、卡住原因都用看板同一套规则（read_card / stuck_reasons）算。"""
+    p = card.fields.get("项目") or card.source
+    n = card.fields.get("任务") or card.path.parent.name
+    data = {
+        "p": p, "n": n, "errors": list(card.errors), "fields": {}, "fieldErr": {}, "stuck": "", "done": False,
+        "ago": "", "stale": False, "body": "", "raw": "", "tl": [], "kind": "ok",
+    }
+    if text is None or (card.errors and card.errors[0].startswith("读取失败：")):
+        data["kind"] = "readfail"
+        return data
+    if not card.fields and card.errors:  # 文件为空，或开头缺少字段区
+        data.update(kind="raw", raw=text)
+        return data
+    body = split_body(text)
+    data.update(fields={k: card.fields.get(k, "") for k in REQUIRED}, fieldErr=dict(card.field_errors),
+                body=body, done=card.done, tl=parse_timeline(body, now))
+    if card.updated:
+        mins = int((now - card.updated).total_seconds() // 60)
+        data["ago"] = ago_text(mins)
+        data["stale"] = not card.done and (now - card.updated).days > stale_days
+    if not card.errors:  # 字段有误时不判断卡住（看板也不把这类卡算作任务）
+        data["stuck"] = " · ".join(stuck_reasons(card, now, stale_days))
+    return data
 
 
 @dataclass
 class Problem:
     path: Path
     msg: str
-    project: str  # 归属的项目名（用于项目筛选），空 = 只在“全部”下显示
+    project: str  # 归属的项目名，空 = 认不出属于哪个项目
     href: str = ""
 
 
@@ -712,170 +500,8 @@ class Missing:
     path: str
 
 
-def render_variant(key: str, sel: str | None, all_tasks: list[Task], projects: list[str], initials: dict[str, str],
-                   problems: list[Problem], missing: list[Missing], config_names: list[str], now: datetime,
-                   groups: Groups) -> tuple[str, str]:
-    """渲染一个项目筛选值（sel=None 表示全部）下的整页内容；返回 (main HTML, 筛选栏里的问题链接)。"""
-    ids = {k: f"{key}-{k}" for k in ("wait", "stuck", "done", "err")}
-    tasks = all_tasks if sel is None else [t for t in all_tasks if t.p == sel]
-    open_ = [t for t in tasks if not t.done]
-    waiting = sorted((t for t in open_ if t.is_wait), key=lambda t: t.dt)
-    stuck = sorted((t for t in open_ if t.stuck and not t.is_wait), key=lambda t: -(t.rw * 2 + t.days))
-    done_all = sorted((t for t in tasks if t.done), key=lambda t: t.dt, reverse=True)
-    errs = problems if sel is None else [e for e in problems if e.project == sel]
-    problem_n = len(errs) + len(missing)
-    is_empty = not all_tasks
-    W, Sn = len(waiting), len(stuck)
-    out = [f'<main class="pv r-main" data-p="{key}" style="display:flex;flex-direction:column;gap:24px;">']
-
-    out.append('<div class="r-stats" style="display:grid;gap:12px;">')
-    out.append(stat_cell("等你决定", W, "#" + ids["wait"], "wait"))
-    out.append(stat_cell("卡住", Sn, "#" + ids["stuck"], "stuck"))
-    out.append(stat_cell("未完成", len(open_), "#", "open"))
-    out.append(stat_cell("已完成", len(done_all), "#" + ids["done"], "done"))
-    out.append("</div>")
-
-    if is_empty:
-        out.append(
-            f'<div style="background:var(--card);border-radius:12px;box-shadow:{PANEL_SHADOW};padding:56px 24px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;">'
-            '<span style="width:36px;height:36px;border-radius:50%;border:2px dashed var(--mute);"></span>'
-            '<div style="font-size:15px;font-weight:600;margin-top:8px;">还没有读到任何任务</div>'
-            f'<div style="font-size:12px;color:var(--fg3);max-width:420px;text-wrap:pretty;">在 {esc("、".join(config_names))} 的任务文件夹里放入 状态.md，然后重新运行脚本。</div></div>'
-        )
-    elif not (W + Sn):
-        out.append(
-            f'<div style="background:var(--card);border-radius:10px;box-shadow:{PANEL_SHADOW};padding:12px 14px;display:flex;align-items:center;gap:10px;color:var(--fg2);">'
-            '<span style="width:16px;height:16px;border-radius:50%;background:var(--green);color:#ffffff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">✓</span>没有等你拍板或卡住的任务。</div>'
-        )
-    if W + Sn:
-        panel = f'<div style="background:var(--card);border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">'
-        out.append('<div class="r-attn" style="display:grid;gap:20px;align-items:start;">')
-        out.append(f'<section id="{ids["wait"]}" style="display:flex;flex-direction:column;gap:8px;min-width:0;">')
-        out.append(section_head(
-            '<span style="width:16px;height:16px;border-radius:50%;background:var(--orange);color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">!</span>',
-            "等你决定", "var(--org-h)", W, "var(--org-t)", "停在你这里，拍板后才能往下走"))
-        out.append(panel)
-        if not W:
-            out.append('<div style="padding:11px 14px;color:var(--fg4);">没有等你拍板的事。</div>')
-        out.extend(wait_row(t, i) for i, t in enumerate(waiting))
-        out.append("</div></section>")
-        out.append(f'<section id="{ids["stuck"]}" style="display:flex;flex-direction:column;gap:8px;min-width:0;">')
-        out.append(section_head(
-            '<span style="width:16px;height:16px;border-radius:4px;background:var(--red);color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none;">!</span>',
-            "卡住", "var(--red-h)", Sn, "var(--red-t)", "返工太多或太久没动"))
-        out.append(panel)
-        if not Sn:
-            out.append('<div style="padding:11px 14px;color:var(--fg4);">没有卡住的任务。</div>')
-        out.extend(stuck_row(t, i) for i, t in enumerate(stuck))
-        out.append("</div></section></div>")
-
-    if not is_empty:
-        # 按环节
-        legend = (
-            '<span style="display:flex;gap:12px;font-size:11px;color:var(--fg3);">'
-            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:var(--orange);"></span>等你决定</span>'
-            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:var(--red);"></span>卡住</span>'
-            '<span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:3px;border-radius:2px;background:var(--other);"></span>其他</span></span>'
-        )
-        out.append('<section style="display:flex;flex-direction:column;gap:12px;">')
-        out.append(
-            '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:0 4px;"><span style="font-size:15px;font-weight:600;">按环节</span>'
-            '<span class="v-mixed" style="font-size:12px;color:var(--fg3);">列头数字 = 该员工手上的未完成任务；等你决定计入项目负责人</span>'
-            '<span class="v-project" style="font-size:12px;color:var(--fg3);">每个项目一块看板，列头数字 = 该员工手上的未完成任务</span>'
-            f'<span style="flex:1;"></span>{legend}</div>'
-        )
-        if not open_:
-            out.append(f'<div style="background:var(--lane);border-radius:10px;padding:14px;color:var(--fg3);">当前没有未完成的任务，{sum(len(rs) for _, rs in groups)} 位员工手上都是空的。</div>')
-        else:
-            out.append(f'<div class="v-mixed" style="display:contents;">{one_board(open_, ids, "120px", groups)}</div>')
-            boards = []
-            names = [p for p in projects if (sel is None or p == sel) and any(t.p == p for t in open_)]
-            for i, name in enumerate(names):
-                lst = [t for t in open_ if t.p == name]
-                w = sum(t.is_wait for t in lst)
-                s = sum(t.stuck and not t.is_wait for t in lst)
-                sub = f"未完成 {len(lst)}" + (f" · 等你决定 {w}" if w else "") + (f" · 卡住 {s}" if s else "")
-                boards.append(one_board(lst, ids, "64px", groups, name, initials.get(name, initial(name)), sub, i == 0))
-            out.append(f'<div class="v-project" style="display:contents;">{"".join(boards)}</div>')
-        out.append("</section>")
-
-        # 已完成
-        today = now.strftime("%Y-%m-%d")
-        ranges = {
-            "10": done_all[:10],
-            "7d": [t for t in done_all if t.days < 7],
-            "today": [t for t in done_all if t.u[:10] == today],
-        }
-        notes = {
-            "10": f"显示最近 10 条，共 {len(done_all)} 条" if len(done_all) > 10 else "按完成时间倒序",
-            "7d": f"最近 7 天 {len(ranges['7d'])} 条",
-            "today": f"今天 {len(ranges['today'])} 条",
-        }
-        empty_text = {"10": "还没有已完成的任务。", "7d": "最近 7 天没有完成的任务。", "today": "今天还没有完成的任务。"}
-        seg = "".join(
-            f'<button type="button" class="seg" data-set="range" data-k="{k}" style="{SEG_BTN}padding:0 10px;cursor:pointer;">{label}</button>'
-            for k, label in (("10", "最近 10 条"), ("7d", "最近 7 天"), ("today", "今天"))
-        )
-        note_html = "".join(f'<span class="rg" data-r="{k}">{esc(v)}</span>' for k, v in notes.items())
-        tail = f'<div style="{SEG_TRACK}">{seg}</div>'
-        out.append(f'<section id="{ids["done"]}" style="display:flex;flex-direction:column;gap:8px;">')
-        out.append(section_head(
-            '<span style="width:16px;height:16px;border-radius:50%;background:var(--green);color:#ffffff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;">✓</span>',
-            "已完成", "", len(done_all), "var(--fg3)", note_html,
-            f'<span style="flex:1;"></span>{tail}'))
-        out.append(f'<div style="background:var(--card);border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">')
-        for k, items in ranges.items():
-            out.append(f'<div class="rg" data-r="{k}" style="display:contents;">')
-            if not items:
-                out.append(f'<div style="padding:11px 14px;color:var(--fg4);">{empty_text[k]}</div>')
-            for i, t in enumerate(items):
-                mid = f"{t.s}档" + (f" · 返工 {t.rw} 次" if t.rw > 0 else "")
-                out.append(
-                    f'<a class="hv-row r-done" href="{esc(t.href)}" title="{esc(t.path)}" style="display:grid;column-gap:10px;align-items:center;padding:8px 14px;border-top:{SEP if i else "0"};text-decoration:none;color:var(--fg3);font-size:12px;">'
-                    '<span style="width:14px;height:14px;border-radius:50%;background:var(--green);color:#ffffff;font-size:8px;font-weight:700;display:flex;align-items:center;justify-content:center;justify-self:center;">✓</span>'
-                    f'<span title="{esc(t.n)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);font-size:13px;min-width:0;">{esc(t.n)}</span>'
-                    f'<span class="d-mid" style="white-space:nowrap;">{esc(mid)}</span>'
-                    f'{row_meta(t)}</a>'
-                )
-            out.append("</div>")
-        out.append("</div></section>")
-
-    if problem_n:
-        out.append(f'<section id="{ids["err"]}" style="display:flex;flex-direction:column;gap:8px;">')
-        out.append(section_head(
-            '<span style="width:16px;height:16px;border-radius:4px;background:var(--red);color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;">!</span>',
-            "格式有误", "", problem_n, "var(--red-t)", "这些没有上看板，改好后重新运行脚本"))
-        out.append(f'<div class="fold" style="background:var(--card);border-radius:10px;box-shadow:{PANEL_SHADOW};overflow:hidden;">')
-        for m in missing:
-            out.append(
-                '<div class="r-err" style="display:grid;gap:4px 16px;padding:8px 14px;border-bottom:1px solid var(--sep);font-size:12px;align-items:baseline;background:var(--red-bg);">'
-                '<span style="display:flex;gap:8px;align-items:baseline;min-width:0;"><span style="flex:none;font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:var(--red);color:#ffffff;font-weight:500;">找不到路径</span>'
-                f'<span title="{esc(m.path)}" style="font-family:ui-monospace,\'SF Mono\',Menlo,monospace;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(m.path)}</span></span>'
-                f'<span style="color:var(--red-t);">项目「<span>{esc(m.name)}</span>」的目录不存在，检查脚本里配置的路径</span></div>'
-            )
-        for i, e in enumerate(errs):
-            short = "…/" + "/".join(e.path.parts[-3:])
-            out.append(
-                f'<a class="hv-row r-err{" f5" if i >= 5 else ""}" href="{esc(e.href)}" title="{esc(e.path)}" style="display:grid;gap:4px 16px;padding:8px 14px;border-top:{SEP if i else "0"};font-size:12px;text-decoration:none;align-items:baseline;">'
-                f'<span style="font-family:ui-monospace,\'SF Mono\',Menlo,monospace;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc(short)}</span>'
-                f'<span style="color:var(--red-t);text-wrap:pretty;">{esc(e.msg)}</span></a>'
-            )
-        if len(errs) > 5:
-            out.append(
-                '<button type="button" class="tb tb-row" data-act="more" style="display:block;width:100%;appearance:none;border:0;border-top:1px solid var(--sep);background:transparent;padding:8px 14px;font:inherit;font-size:12px;font-weight:500;color:var(--blue);cursor:pointer;text-align:left;">'
-                f'<span class="lb-more">还有 {len(errs) - 5} 条 ›</span><span class="lb-less">收起</span></button>'
-            )
-        out.append("</div></section>")
-
-    out.append("</main>")
-    link = ""
-    if problem_n:
-        link = f'<a class="pv lk" data-p="{key}" href="#{ids["err"]}" style="color:var(--red-t);text-decoration:none;font-weight:500;"><span>{problem_n} 处格式有误或读取失败</span> ›</a>'
-    return "".join(out), link
-
-
 def name_sort_key(name: str) -> tuple[str, str]:
-    """项目名的排序键（项目筛选、目录不存在的项目、空状态提示共用）。
+    """项目名的排序键（项目列表、目录不存在的项目、空状态提示共用）。
 
     按名字字母顺序，不区分大小写（str.casefold）；折叠后相同的再按原文排，保证稳定。
     非 ASCII 名字（如中文）不做拼音排序，按折叠后的 Unicode 码位排。与配置里的书写顺序无关。
@@ -884,7 +510,7 @@ def name_sort_key(name: str) -> tuple[str, str]:
 
 
 def project_list(config: dict, good: list[Card], missing_names: set[str]) -> list[str]:
-    """项目筛选里的项目（不含“全部”，它由调用方固定放第一）。
+    """项目列表里的项目。
 
     收哪些名字：目录里读到状态卡就用卡上的「项目」，一张都没有就用配置里的项目名；目录不存在的配置项不收；
     卡上写了配置里没有的项目名也收。
@@ -909,189 +535,419 @@ def project_list(config: dict, good: list[Card], missing_names: set[str]) -> lis
     return sorted(names, key=name_sort_key)
 
 
-def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, missing: list[Missing], *,
-           link: Callable[[Path], str] = file_href, stamp: str | None = None, extra_script: str = "",
-           extra_css: str = "") -> str:
-    """生成整页 HTML。默认参数就是静态模式（B26 起颜色改成主题变量，结构与 B01 一致）。
+def short_path(path: Path) -> str:
+    return "…/" + "/".join(path.parts[-3:])
 
-    服务模式（serve.py）传入：link = 状态卡链接，stamp = 顶部那行小字，extra_script = 追加在页尾的脚本，
-    extra_css = 追加在样式表末尾的规则（详情面板）。
-    """
-    if stamp is None:
-        stamp = f"生成于 {now.strftime(TIME_FORMAT)} · 只读 · 重新运行脚本刷新"
+
+def board_model(cards: list[Card], bad: list[Card], config: dict, now: datetime, missing: list[Missing], *,
+                link: Callable[[Path], str] = static_link, live: bool = False, stamp: str = "", fp: str = "") -> dict:
+    """页面要的全部数据。静态模式（live=False）把每张卡的详情（含解析好的时间线）一起嵌进去；
+    服务模式不嵌，点卡片时由 /detail 现读。"""
     stale_days = int(config.get("stale_days", 3))
     config_names = sorted((p.get("name", p.get("path", "")) for p in config.get("projects", [])), key=name_sort_key)
-    # scan 已排过；这里再排一次，直接传列表调用 render 的（测试等）也是同一顺序
     missing = sorted(missing, key=lambda m: name_sort_key(m.name))
     projects = project_list(config, cards, {m.name for m in missing})
     initials = project_initials(projects)
-    tasks = [make_task(c, now, stale_days, initials, link) for c in cards]
-    groups = board_groups(tasks)  # 按所有项目的卡定一次，筛选项目时分组不变
+    tasks = []
+    for c in cards:
+        t = make_task(c, now, stale_days, initials, link)
+        tasks.append({
+            "k": t.path, "href": t.href, "p": t.p, "n": t.n, "s": t.s, "r": t.r, "st": t.st, "rw": t.rw,
+            "ask": t.ask if t.is_wait else "", "u": t.u, "ago": t.ago, "days": t.days, "done": t.done,
+            "wait": t.is_wait, "stuck": t.stuck, "reason": t.reason, "stale": not t.done and t.days > stale_days,
+            "sec": sector_of(t.r),
+        })
     problems = []
     for c in bad:
         owner = c.fields.get("项目") or ""
         if owner not in projects:
             owner = c.source if c.source in projects else ""
-        problems.append(Problem(c.path, "；".join(c.errors), owner, link(c.path)))
+        problems.append({"k": str(c.path), "href": link(c.path), "short": short_path(c.path), "p": owner,
+                         "n": c.fields.get("任务") or c.path.parent.name, "msg": "；".join(c.errors)})
+    model = {
+        "mode": "live" if live else "static",
+        "now": now.strftime(TIME_FORMAT),
+        "stamp": stamp or f"生成于 {now.strftime(TIME_FORMAT)} · 只读 · 重新运行脚本刷新",
+        "fp": fp,
+        "stale": stale_days,
+        "lead": LEAD,
+        "roles": [[LEAD, ROLE_INITIAL[LEAD], LEAD_SECTOR]] + [[r, ROLE_INITIAL[r], name] for name, rs in SECTORS for r in rs],
+        "sectors": [[name, rs] for name, rs in SECTORS],
+        "projects": [{"name": n, "pi": initials[n]} for n in projects],
+        "missing": [{"name": m.name, "path": m.path} for m in missing],
+        "cfgNames": config_names,
+        "tasks": tasks,
+        "problems": problems,
+    }
+    if not live:
+        details = {}
+        for c in [*cards, *bad]:
+            d = detail_data(c, c.text, now, stale_days)
+            d.update(full=str(c.path), rel=short_path(c.path), file=file_href(c.path))
+            details[str(c.path)] = d
+        model["details"] = details
+    return model
 
-    keys = {"全部": "p0"}
-    for i, name in enumerate(projects, 1):
-        keys[name] = f"p{i}"
-    mains, links = [], []
-    for name, key in keys.items():
-        main, link = render_variant(key, None if key == "p0" else name, tasks, projects, initials, problems, missing, config_names, now, groups)
-        mains.append(main)
-        links.append(link)
 
-    # 筛选栏
-    seg_proj = []
-    open_all = [t for t in tasks if not t.done]
-    for name, key in keys.items():
-        count = len(open_all) if key == "p0" else sum(t.p == name for t in open_all)
-        seg_proj.append(
-            f'<button type="button" class="seg" data-set="project" data-k="{key}" style="{SEG_BTN}padding:0 10px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;max-width:160px;flex:none;">'
-            f'<span class="pj-n" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(name)}</span>'
-            f'<span style="flex:none;color:#8e8e93;font-variant-numeric:tabular-nums;font-weight:400;">{count}</span></button>'
-        )
-    for m in missing:
-        seg_proj.append(
-            f'<button type="button" class="seg" disabled title="找不到路径：{esc(m.path)}" style="{SEG_BTN}padding:0 10px;cursor:not-allowed;color:var(--red-t);display:inline-flex;align-items:center;gap:6px;max-width:160px;flex:none;">'
-            f'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">{esc(m.name)}</span>'
-            '<span style="flex:none;color:var(--red-t);font-variant-numeric:tabular-nums;font-weight:400;">⚠</span></button>'
-        )
-    seg_view = "".join(
-        f'<button type="button" class="seg" data-set="view" data-k="{k}" style="{SEG_BTN}padding:0 12px;cursor:pointer;">{label}</button>'
-        for k, label in (("mixed", "混排"), ("project", "按项目"))
-    )
-    header = (
-        '<header style="background:var(--bg);box-shadow:inset 0 0 0 9999px var(--header);border-bottom:1px solid var(--line);">'
-        f'<div class="r-h1" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-height:52px;box-sizing:border-box;">{LOGO}'
-        '<div style="display:flex;flex-direction:column;min-width:0;"><span style="font-size:15px;line-height:1.2;"><span style="font-weight:700;">SoloCo</span> <span style="font-weight:500;color:var(--fg2);">看板</span></span>'
-        f'<span style="font-size:11px;color:var(--fg3);font-variant-numeric:tabular-nums;">{esc(stamp)}</span></div>'
-        '<span style="flex:1;"></span>'
-        f'<div style="display:flex;align-items:center;gap:8px;"><span style="font-size:12px;color:var(--fg3);">视图</span><div style="{SEG_TRACK}">{seg_view}</div>{THEME_BUTTON}</div></div>'
-        '<div class="r-h2" style="display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;">'
-        '<div class="pj" style="display:flex;align-items:center;gap:8px;flex:1 1 0;"><span style="font-size:12px;color:var(--fg3);flex:none;">项目</span>'
-        '<div class="pj-track" style="display:flex;align-items:center;padding:2px;border-radius:7px;background:var(--seg-track);gap:2px;min-width:0;max-width:100%;">'
-        f'{seg_proj[0]}{PJ_ARROW_L}<div class="pj-sc">{"".join(seg_proj[1:])}</div>{PJ_ARROW_R}</div></div>'
-        f'<div style="font-size:11px;color:var(--fg3);display:flex;gap:8px;flex-wrap:wrap;"><span>卡住 = 未完成，且返工 ≥ 2 次或超过 {stale_days} 天没更新</span>{"".join(links)}</div>'
-        '</div></header>'
-    )
+def json_for_script(value: object) -> str:
+    """嵌进 <script> 的 JSON：< > & 和 U+2028/2029 转义，正文里写什么都不会提前结束标签。"""
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    for a, b in (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"), (" ", "\\u2028"), (" ", "\\u2029")):
+        text = text.replace(a, b)
+    return text
 
-    pv_rules = "".join(f'body[data-project="{k}"] .pv:not([data-p="{k}"])' + "{display:none!important}" for k in keys.values())
-    sel_rules = ",".join(
-        [f'body[data-view="{v}"] .seg[data-set="view"][data-k="{v}"]' for v in ("mixed", "project")]
-        + [f'body[data-project="{k}"] .seg[data-set="project"][data-k="{k}"]' for k in keys.values()]
-        + [f'body[data-range="{r}"] .seg[data-set="range"][data-k="{r}"]' for r in ("10", "7d", "today")]
-    )
-    css = THEME_CSS + CSS + pv_rules + sel_rules + "{background:var(--card);color:var(--fg);box-shadow:var(--sh-seg)}" + extra_css
-    name_map = json.dumps({name: key for name, key in keys.items()}, ensure_ascii=True)
-    name_map = name_map.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    script = SCRIPT.replace("__MAP__", name_map).replace("__KEY__", STORAGE_KEY).replace("__TK__", THEME_KEY)
 
+def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, missing: list[Missing], *,
+           link: Callable[[Path], str] = static_link, live: bool = False, stamp: str = "", fp: str = "") -> str:
+    """生成整页 HTML。默认参数就是静态模式；服务模式（serve.py）传 live=True、link、stamp、fp。
+
+    页面只有外壳：样式、主题脚本、数据 JSON 和页面脚本。三栏由页面脚本按数据画出来（B50）。
+    """
+    model = board_model(cards, bad, config, now, missing, link=link, live=live, stamp=stamp, fp=fp)
+    return page_html(json_for_script(model))
+
+
+def page_html(data_json: str) -> str:
+    script = (PAGE_JS.replace("/*@CORE@*/", CORE_JS).replace("/*@PJ@*/", PJ_JS).replace("/*@THEME@*/", THEME_JS)
+              .replace("__KEY__", STORAGE_KEY).replace("__TK__", THEME_KEY).replace("__POLL__", str(POLL_MS)))
     return (
         '<!DOCTYPE html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<title>SoloCo 看板</title>{FAVICON_LINK}<style>{css}</style><script>{THEME_HEAD_SCRIPT.replace("__TK__", THEME_KEY)}</script></head>'
-        '<body data-view="mixed" data-project="p0" data-range="10">'
-        f'<script>{script}</script>'
-        "<div style=\"width:100%;background:var(--bg);color:var(--fg);font:13px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Helvetica Neue',sans-serif;-webkit-font-smoothing:antialiased;\">"
-        f'{header}{"".join(mains)}</div>{f"<script>{extra_script}</script>" if extra_script else ""}</body></html>\n'
+        f'<title>SoloCo 看板</title>{FAVICON_LINK}<style>{THEME_CSS}{CSS}</style>'
+        f'<script>{THEME_HEAD_SCRIPT.replace("__TK__", THEME_KEY)}</script></head>'
+        f'<body data-project="p0">{LOGO_SYMBOL}<div id="app" class="app"></div>'
+        '<noscript><p style="padding:24px;">看板需要浏览器开启 JavaScript。</p></noscript>'
+        f'<script type="application/json" id="board-data">{data_json}</script>'
+        f'<script>{script}</script></body></html>\n'
     )
 
 
-# 断点与设计说明 2.3 一致：S < 900 ≤ M < 1180 ≤ L < 1600 ≤ XL；这里先写 S 的值，再按宽度覆盖。
+POLL_MS = 30000  # 服务模式：前台时每 30 秒问一次指纹
+
+
+# ---------------------------------------------------------------- 图标
+
+# 页头图标（B43 定稿方案 C）：深色圆角底、3×3 圆点、左上橙点。颜色都走主题变量（logo-*），只有描边 --logo-ring 两套不同。
+# B50 起页面由脚本画，图形放成 <symbol>，三处（左栏、图标栏、窄屏页头）用 <use> 引用。
+LOGO = (
+    '<rect width="100" height="100" rx="22" style="fill:var(--logo-bg)"></rect>'
+    '<rect x="1.5" y="1.5" width="97" height="97" rx="20.5" style="fill:none;stroke:var(--logo-ring);stroke-width:3"></rect>'
+    '<circle cx="28" cy="28" r="7.5" style="fill:var(--logo-org)"></circle>'
+    '<g style="fill:var(--logo-dot)"><circle cx="50" cy="28" r="7.5"></circle><circle cx="72" cy="28" r="7.5"></circle>'
+    '<circle cx="28" cy="50" r="7.5"></circle><circle cx="72" cy="50" r="7.5"></circle>'
+    '<circle cx="28" cy="72" r="7.5"></circle><circle cx="50" cy="72" r="7.5"></circle></g>'
+    '<g style="fill:var(--logo-dim)"><circle cx="50" cy="50" r="7.5"></circle><circle cx="72" cy="72" r="7.5"></circle></g>'
+)
+LOGO_SYMBOL = ('<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">'
+               f'<symbol id="soloco-logo" viewBox="0 0 100 100">{LOGO}</symbol></svg>')
+
+# 标签页图标：和上面 LOGO 同形同色，原样用定稿 SVG（不描边），内联成 data URI，不引用外部文件。
+FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#161618"/>'
+    '<circle cx="28" cy="28" r="7.5" fill="#ff9500"/><circle cx="50" cy="28" r="7.5" fill="#ffffff"/>'
+    '<circle cx="72" cy="28" r="7.5" fill="#ffffff"/><circle cx="28" cy="50" r="7.5" fill="#ffffff"/>'
+    '<circle cx="50" cy="50" r="7.5" fill="#5c5c60"/><circle cx="72" cy="50" r="7.5" fill="#ffffff"/>'
+    '<circle cx="28" cy="72" r="7.5" fill="#ffffff"/><circle cx="50" cy="72" r="7.5" fill="#ffffff"/>'
+    '<circle cx="72" cy="72" r="7.5" fill="#5c5c60"/></svg>'
+)
+FAVICON_LINK = f'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{quote(FAVICON_SVG, safe="")}">'
+
+
+# ---------------------------------------------------------------- 样式（B50 分层设计稿）
+# 断点：≥ 1200 三栏（左栏 248、详情常驻 400，1200–1359 时 360）；900–1199 左栏收成 64 的首字栏、详情覆盖；
+# < 900 单栏（横向项目栏翻页，详情铺满）。中间栏宽度用容器查询（总览两张清单 ≥ 960 并排、四个数字 < 640 两列）。
 CSS = """
-html{background:var(--bg)}body{margin:0}
-.r-h1{padding:8px 16px}.r-h2{padding:0 16px 10px}.r-main{padding:20px 16px 32px}
-.r-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.r-attn{grid-template-columns:minmax(0,1fr)}
-.r-wrow,.r-srow{grid-template-columns:16px minmax(0,1fr)}
-.r-meta,.r-mcol{grid-column:2}.r-meta{justify-content:flex-start}
-.r-lane{grid-template-columns:minmax(0,1fr)}
-.r-done{grid-template-columns:16px minmax(0,1fr) auto}.r-done .r-meta{grid-column:auto}.r-err{grid-template-columns:minmax(0,1fr)}
-@media (max-width:899.98px){.only-m{display:none!important}.fold:not(.ex) .f6{display:none!important}.r-done .d-pname,.r-done .d-role,.d-mid{display:none!important}}
-@media (min-width:900px){
-.r-h1{padding:8px 20px}.r-h2{padding:0 20px 10px}.r-main{padding:20px 20px 32px}
-.r-h1{height:52px}header{position:sticky;top:-44px;z-index:10}
-.r-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
-.r-wrow{grid-template-columns:16px minmax(0,1fr) 330px}.r-srow{grid-template-columns:16px minmax(0,1fr) 130px 330px}
-.r-meta,.r-mcol{grid-column:auto}.r-meta{justify-content:flex-end}.r-pb{width:140px;flex:none}
-.r-lane{grid-template-columns:132px minmax(0,1fr)}
-.r-done{grid-template-columns:16px minmax(0,1fr) 130px 330px}.r-err{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
-.only-s{display:none!important}.r-lane.fold:not(.ex) .f8{display:none!important}
+html,body{margin:0;background:var(--bg)}
+body{color:var(--fg);font:13px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Helvetica Neue',sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;margin:0}a{color:inherit;text-decoration:none}h1,h2{margin:0}
+:focus{outline:none}:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+[tabindex="-1"]:focus-visible{outline:none}
+.logo{display:block;flex:none}
+.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.fx{flex:1}.nw{white-space:nowrap}.tn{font-variant-numeric:tabular-nums}
+.app{position:relative;height:100vh;height:100dvh;display:grid;grid-template-columns:248px minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;background:var(--bg);overflow-wrap:anywhere}
+.app.has-sel{grid-template-columns:248px minmax(0,1fr) 400px}
+@media (max-width:1359.98px){.app.has-sel{grid-template-columns:248px minmax(0,1fr) 360px}}
+.side{min-height:0;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.brand{flex:none;display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;font-size:15px}
+.brand b{font-weight:700}.brand span{font-weight:500;color:var(--fg2)}
+.vnav{flex:none;display:flex;flex-direction:column;gap:2px;padding:4px 8px 14px}
+.vbtn{appearance:none;border:0;background:transparent;cursor:pointer;display:flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;font-size:13px;font-weight:500;text-align:left}
+.vbtn:hover,.vbtn.on{background:var(--sel)}.vbtn.on{font-weight:600}.vbtn .lb{flex:1}
+.pill{min-width:18px;height:18px;padding:0 6px;box-sizing:border-box;border-radius:9px;font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;flex:none}
+.pill.sm{min-width:16px;height:16px;padding:0 5px;border-radius:8px;font-size:10px}
+.pill.w{background:var(--ask-bg);color:var(--ask-ink)}.pill.s{background:var(--red-bg);color:var(--red-ink)}
+.c3{color:var(--fg3);font-variant-numeric:tabular-nums}
+.plh{flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 18px 6px;font-size:11px;font-weight:600;color:var(--fg3)}
+.plist{flex:1;min-height:0;overflow:auto;padding:0 8px 12px;display:flex;flex-direction:column;gap:1px}
+.pblk{display:flex;flex-direction:column;flex:none}
+.prow{display:flex;align-items:center;border-radius:8px}.prow:hover,.prow.on{background:var(--sel)}
+.pexp{appearance:none;border:0;background:transparent;cursor:pointer;width:22px;height:32px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:6px;padding:0}
+.pexp i{width:5px;height:5px;border-right:1.5px solid var(--fg3);border-bottom:1.5px solid var(--fg3);transform:rotate(-45deg)}
+.pexp[aria-expanded="true"] i{transform:rotate(45deg) translate(-1px,-1px)}
+.psel{appearance:none;border:0;background:transparent;cursor:pointer;flex:1;min-width:0;display:flex;align-items:center;gap:7px;height:32px;padding:0 8px 0 2px;font-size:13px;font-weight:500;text-align:left;border-radius:6px}
+.prow.on .psel{font-weight:600}.psel>.ell{flex:1}
+.psel:disabled{cursor:default;color:var(--red-ink)}
+.sq{width:18px;height:18px;border-radius:5px;background:var(--card);box-shadow:var(--sh);color:var(--fg2);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;white-space:nowrap;letter-spacing:-.04em;box-sizing:border-box}
+.sq2{width:auto;min-width:18px;padding:0 2px}
+.popen{flex:none;color:var(--fg3);font-variant-numeric:tabular-nums;min-width:14px;text-align:right}
+.kids{display:flex;flex-direction:column;gap:1px;padding:2px 0 6px}
+.kid{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px 0 30px;border-radius:6px;font-size:12px;color:var(--fg2)}
+.kid:hover,.kid.on{background:var(--sel)}.kid>.ell{flex:1}
+.kdot{width:6px;height:6px;border-radius:50%;flex:none}.kdot.w{background:var(--orange)}.kdot.s{background:var(--red)}
+.nokids{padding:4px 8px 4px 30px;font-size:12px;color:var(--fg3)}
+.sfoot{flex:none;border-top:1px solid var(--line);padding:10px 12px 12px;display:flex;flex-direction:column;gap:10px}
+.errbtn{appearance:none;border:0;cursor:pointer;display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-radius:8px;background:transparent;color:var(--red-ink);font-size:12px;font-weight:500;text-align:left}
+.errbtn:hover,.errbtn.on{background:var(--red-bg)}
+.ebang{width:14px;height:14px;border-radius:4px;background:var(--red);color:#ffffff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.segt{display:flex;padding:2px;border-radius:8px;background:var(--seg);gap:2px}
+.segt button{flex:1;appearance:none;border:0;cursor:pointer;height:24px;padding:0 10px;border-radius:6px;background:transparent;font-size:12px;font-weight:500;white-space:nowrap}
+.segt button[aria-pressed="true"]{background:var(--card);box-shadow:var(--sh-seg)}
+.segt.in{display:inline-flex}
+.rail{display:none;min-height:0;background:var(--side);border-right:1px solid var(--line);flex-direction:column;align-items:center;gap:4px;padding:12px 0}
+.rail>.logo{margin-bottom:8px}
+.rbtn{appearance:none;border:0;cursor:pointer;flex:none;width:48px;height:34px;border-radius:8px;background:transparent;font-size:11px;font-weight:500;position:relative;padding:0}
+.rbtn:hover,.rbtn.on{background:var(--sel)}.rbtn.on{font-weight:600}
+.rdot{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%}
+.rdot.w,.rpd.w{background:var(--orange)}.rdot.s,.rpd.s{background:var(--red)}
+.rsep{flex:none;width:28px;height:1px;background:var(--line);margin:8px 0}
+.rlist{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:8px;padding:4px 0;width:100%}
+.rproj{appearance:none;border:0;cursor:pointer;flex:none;width:36px;height:36px;border-radius:9px;background:var(--card);box-shadow:var(--sh);font-size:13px;font-weight:600;position:relative;white-space:nowrap;letter-spacing:-.02em;padding:0}
+.rproj.two{font-size:12px}.rproj.on{box-shadow:0 0 0 1.5px var(--fg2)}.rproj:disabled{cursor:default;color:var(--red-ink)}
+.rpd{position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 2px var(--side)}
+.rerr{appearance:none;border:0;cursor:pointer;flex:none;width:40px;height:26px;border-radius:7px;background:var(--red-bg);color:var(--red-ink);font-size:11px;font-weight:700;padding:0}
+.thm{appearance:none;border:0;cursor:pointer;flex:none;width:36px;height:36px;border-radius:9px;background:transparent;color:var(--fg2);display:flex;align-items:center;justify-content:center;padding:0}
+.thm:hover{background:var(--sel)}
+.thm i{width:14px;height:14px;border-radius:50%;border:1.5px solid currentColor;box-sizing:border-box;background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
+.mid{min-width:0;min-height:0;display:flex;flex-direction:column}
+.top{flex:none;display:flex;align-items:center;gap:6px;height:52px;padding:0 20px;border-bottom:1px solid var(--line);min-width:0;box-sizing:border-box}
+.crumb{appearance:none;border:0;background:transparent;cursor:pointer;font-size:13px;color:var(--fg3);padding:4px 6px;border-radius:6px;flex:none}
+.crumb:hover{background:var(--sel);color:var(--fg)}
+.crsep{color:var(--fg3);flex:none}.crcur{font-size:13px;font-weight:600;padding:4px 6px}
+.check{font-size:12px;color:var(--fg3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.sc{flex:1;min-height:0;overflow:auto;container-type:inline-size}
+html,.sc,.dbody,.plist,.wall{overflow-anchor:none}
+.ct{padding:20px 24px 40px;display:flex;flex-direction:column;gap:22px}
+.ntop{display:none}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@container (max-width:639.98px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stat{appearance:none;border:0;cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:6px;padding:12px 16px;border-radius:12px;background:var(--card);box-shadow:var(--sh);min-width:0}
+.stat:hover{box-shadow:var(--sh-hi)}
+.stat .lb{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--fg3)}
+.stat .dot{width:8px;height:8px;border-radius:50%;background:var(--line)}
+.stat .n{font-size:28px;line-height:1.1;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:var(--fg)}
+.stat.zero .n{color:var(--fg3)}
+.stat.w{background:var(--ask-bg)}.stat.w .lb,.stat.w .n{color:var(--ask-ink)}.stat.w .dot{background:var(--orange)}
+.stat.s{background:var(--red-bg)}.stat.s .lb,.stat.s .n{color:var(--red-ink)}.stat.s .dot{background:var(--red)}
+.stat.o .dot{background:var(--blue)}.stat.d .dot{background:var(--green)}
+.ov2{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
+@container (min-width:960px){.ov2{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sec{display:flex;flex-direction:column;gap:8px;min-width:0}
+.sh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 4px}
+.sh h2{font-size:15px;font-weight:600}.sh .n{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--fg3)}
+.sh .n.w{color:var(--ask-ink)}.sh .n.s{color:var(--red-ink)}.sh .note{font-size:12px;color:var(--fg3)}
+.ic{width:16px;height:16px;color:#ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.ic.w{border-radius:50%;background:var(--orange)}.ic.s{border-radius:4px;background:var(--red)}.ic.g{border-radius:50%;background:var(--green);font-size:10px}
+.panel{background:var(--card);border-radius:12px;box-shadow:var(--sh);overflow:hidden}
+.empty{padding:12px 14px;color:var(--fg3)}
+.box{background:var(--card);border-radius:12px;box-shadow:var(--sh);padding:16px;color:var(--fg3)}
+.hello{padding:56px 24px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
+.hello b{font-size:15px;color:var(--fg)}.hello i{width:36px;height:36px;border-radius:50%;border:2px dashed var(--fg4);margin-bottom:8px}
+.row{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-top:1px solid var(--line)}
+.row:first-child,.drow:first-child,.erow:first-child{border-top:0}
+.row:hover,.drow:hover,a.erow:hover{background:var(--hover)}.row.on,.drow.on,.erow.on{background:var(--sel)}
+.row.s{gap:6px}
+.rtop{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;min-width:0}
+.rname{flex:1 1 140px;font-size:14px;font-weight:600}
+.rmeta{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--fg3);min-width:0;max-width:100%}
+.rpj{display:inline-flex;align-items:center;gap:6px;max-width:170px;min-width:0}
+.sq16{width:16px;height:16px;border-radius:4px;background:var(--col);color:var(--fg2);font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;white-space:nowrap;box-sizing:border-box}
+.sq14{width:14px;height:14px;border-radius:4px;background:var(--col);color:var(--fg2);font-size:8px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;white-space:nowrap;box-sizing:border-box}
+.sq16.sq2,.sq14.sq2{width:auto;min-width:16px;padding:0 2px}
+.rrole{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.av{width:18px;height:18px;border-radius:50%;background:var(--card);box-shadow:0 0 0 1px var(--line);color:var(--fg2);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none}
+.av.l{width:22px;height:22px;font-size:11px}.av.m{width:20px;height:20px}
+.ago{white-space:nowrap;font-variant-numeric:tabular-nums}.ago.red{color:var(--red-ink)}
+.ask{font-size:13px;line-height:1.55;color:var(--fg);background:var(--ask-bg);border-radius:8px;padding:8px 10px}
+.reason{font-size:12px;font-weight:600;color:var(--red-ink);white-space:nowrap}
+.phead{display:flex;flex-direction:column;gap:8px}
+.ptitle{display:flex;align-items:flex-start;gap:12px}
+.sq32{width:32px;height:32px;border-radius:9px;background:var(--card);box-shadow:var(--sh);font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;white-space:nowrap;letter-spacing:-.02em}
+.ptitle h1{flex:1 1 0;font-size:20px;line-height:1.35;font-weight:700;letter-spacing:-.01em;min-width:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{height:22px;padding:0 9px;border-radius:11px;background:var(--card);color:var(--fg2);font-size:12px;font-weight:500;display:inline-flex;align-items:center;font-variant-numeric:tabular-nums}
+.chip.w{background:var(--ask-bg);color:var(--ask-ink)}.chip.s{background:var(--red-bg);color:var(--red-ink)}.chip.d{color:var(--fg3)}
+.chip.tg{appearance:none;border:0;font-family:inherit;cursor:pointer;gap:5px;box-shadow:var(--sh)}.chip.tg:hover{color:var(--fg)}.chip.tg.on{background:var(--inv-bg);color:var(--inv-fg);box-shadow:none}
+.chip.tg i{width:5px;height:5px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-1px) rotate(45deg)}.chip.tg.on i{transform:translateY(1px) rotate(-135deg)}
+.sec.pdone{margin-top:24px}
+.grp{display:flex;flex-direction:column;gap:8px;min-width:0}
+.glabel{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--fg3);padding:0 2px}
+.gline{flex:1;height:1px;background:var(--line)}
+.wall{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;align-items:flex-start}
+.col{flex:none;width:248px;min-height:168px;background:var(--col);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:8px;box-sizing:border-box}
+.col.e{width:40px;padding:10px 0;align-items:center;color:var(--fg3)}
+.chead{display:flex;align-items:center;gap:6px;padding:2px 3px}
+.cname{font-weight:600;font-size:13px}
+.ccnt{color:var(--fg3);font-variant-numeric:tabular-nums}
+.col.e .av{color:var(--fg3)}.col.e .ccnt{font-size:11px;color:var(--fg3)}
+.vname{writing-mode:vertical-rl;font-size:12px;letter-spacing:.12em}
+.gnote{display:none;font-size:12px;color:var(--fg3);padding:0 2px}
+.card{display:flex;flex-direction:column;gap:7px;background:var(--card);border-radius:10px;padding:10px 11px;box-shadow:var(--sh);min-width:0;width:100%;box-sizing:border-box}
+.card:hover{box-shadow:var(--sh-hi)}.card.on{box-shadow:var(--sh-sel)}
+.mk{align-self:flex-start;max-width:100%;font-size:11px;line-height:18px;font-weight:600;padding:0 7px;border-radius:6px;box-sizing:border-box}
+.mk.w{background:var(--ask-bg);color:var(--ask-ink)}.mk.s{background:var(--red-bg);color:var(--red-ink)}
+.cproj{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--fg3);min-width:0}
+.ctitle{font-size:13px;line-height:1.4;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cmeta{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--fg3);min-width:0}
+.rw{font-weight:600;color:var(--red-ink);white-space:nowrap}
+.ring{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--blue);box-sizing:border-box;padding:1.5px;flex:none}
+.ring i{display:block;width:100%;height:100%;border-radius:50%;background:conic-gradient(var(--blue) 50%,transparent 0)}
+.ring.r0{border:1.5px dashed var(--fg4)}.ring.r0 i{background:none}
+.ring.r2{border-color:var(--orange)}.ring.r2 i{background:var(--orange)}
+.ring.r3{border-color:var(--red)}.ring.r3 i{background:conic-gradient(var(--red) 25%,transparent 0)}
+.ring.r4{border-color:var(--green)}.ring.r4 i{background:var(--green)}
+.ring.k{width:10px;height:10px;padding:1px}
+.tier{flex:none;display:flex;align-items:flex-end;gap:1.5px;height:10px}
+.tier i{width:3px;border-radius:1px;background:var(--fg2)}.tier i:nth-child(1){height:4px}.tier i:nth-child(2){height:7px}.tier i:nth-child(3){height:10px}
+.tier.t1 i:nth-child(n+2),.tier.t2 i:nth-child(3){background:var(--line)}
+.drow{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line)}
+.dl{display:flex;align-items:center;gap:8px;flex:1 1 180px;min-width:0;font-size:13px}
+.ck{width:14px;height:14px;border-radius:50%;background:var(--green);color:#ffffff;font-size:8px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.dtime{width:76px;text-align:right}
+.erow{display:flex;flex-direction:column;gap:3px;padding:10px 14px;border-top:1px solid var(--line)}
+.erow.miss{background:var(--red-bg)}
+.epath{font:12px/1.5 ui-monospace,'SF Mono',Menlo,monospace;color:var(--fg2);overflow-wrap:anywhere;word-break:break-all}
+.emsg{font-size:12px;color:var(--red-ink)}
+.mtag{display:inline-block;font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:var(--red);color:#ffffff;font-weight:500;margin-right:8px}
+.scrim{display:none;position:absolute;inset:0;background:var(--scrim);z-index:29}
+.det{min-height:0;min-width:0;background:var(--card);border-left:1px solid var(--line);display:flex;flex-direction:column;box-sizing:border-box;z-index:30}
+.dhead{flex:none;display:flex;align-items:center;gap:4px;height:52px;padding:0 10px 0 14px;border-bottom:1px solid var(--line);min-width:0;box-sizing:border-box}
+.dcrumb{appearance:none;border:0;background:transparent;cursor:pointer;font-size:12px;color:var(--fg3);padding:4px 6px;border-radius:6px;max-width:48%;flex:none}
+.dcrumb:hover{background:var(--sel);color:var(--fg)}
+.dname{flex:1;font-size:12px;font-weight:600;padding:4px}
+.dx{appearance:none;border:0;background:transparent;width:28px;height:28px;border-radius:6px;position:relative;cursor:pointer;flex:none;padding:0}
+.dx:hover{background:var(--sel)}
+.dx i{position:absolute;left:8px;top:13px;width:12px;height:1.5px;border-radius:1px;background:var(--fg2);transform:rotate(45deg)}.dx i+i{transform:rotate(-45deg)}
+.dbody{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:18px 20px 32px;display:flex;flex-direction:column;gap:16px}
+.dbody>*{flex:none}
+.dtitle{font-size:17px;line-height:1.4;font-weight:600}
+.dwait{background:var(--ask-bg);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;box-shadow:inset 0 0 0 1px var(--ask-bd)}
+.dwait .t{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ask-ink)}
+.dwait .t i{width:8px;height:8px;border-radius:50%;background:var(--orange)}
+.dwait .q{font-size:15px;line-height:1.55;font-weight:500;color:var(--fg)}
+.dwait .h{font-size:11px;color:var(--fg3)}
+.dstuck{background:var(--red-bg);border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--red-ink)}
+.derr{background:var(--red-bg);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.5;color:var(--red-ink)}
+.derr b{display:flex;align-items:center;gap:8px;font-size:13px}
+.fgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--line)}
+.fc{background:var(--card);padding:9px 11px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.fc .k{font-size:11px;color:var(--fg3)}
+.fc .v{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;min-width:0;font-variant-numeric:tabular-nums}
+.fc .sub{font-size:11px;color:var(--fg3);font-variant-numeric:tabular-nums}
+.fc .v.red,.fc .sub.red{color:var(--red-ink)}.fc .v.red{font-weight:600}.fc .v.mute{color:var(--fg3)}
+.tl{display:flex;flex-direction:column;gap:10px}
+.tlh,.fsh{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.tlh b,.fsh b{font-size:13px;font-weight:600}
+.tlh .c,.fsh .c{font-size:12px;color:var(--fg3);font-variant-numeric:tabular-nums}.tlh .o,.fsh .o{font-size:11px;color:var(--fg3)}
+.tll{display:flex;flex-direction:column;gap:8px}
+.tsep{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:11px;font-weight:600;color:var(--fg3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.hm{font-variant-numeric:tabular-nums;color:var(--fg3);padding-top:1px;white-space:nowrap}
+.th{display:grid;grid-template-columns:38px auto minmax(0,1fr);column-gap:8px;align-items:start;padding:2px;font-size:12px;line-height:1.5;color:var(--fg3)}
+.hav{display:flex;align-items:center;gap:4px}.th .av{color:var(--fg3)}.arr{color:var(--fg3);font-size:11px}
+.htx{min-width:0;padding-top:1px}.hwho{color:var(--fg2)}
+.ts{border-radius:10px;background:var(--bg);padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.tsh{display:flex;align-items:center;gap:7px;min-width:0}.who{font-size:12px;font-weight:600;white-space:nowrap}
+.tag{font-size:10px;line-height:16px;font-weight:600;padding:0 6px;border-radius:8px;background:var(--card);white-space:nowrap}
+.ts .hm{font-size:11px;color:var(--fg3);padding:0}
+.ttext{font-size:13px;line-height:1.55;color:var(--fg)}
+.tp{display:grid;grid-template-columns:38px 6px minmax(0,1fr);column-gap:8px;align-items:start;padding:2px;font-size:13px;line-height:1.55}
+.tp .hm{font-size:12px}.tdot{width:6px;height:6px;border-radius:50%;background:var(--fg4);margin-top:7px}.ptext{color:var(--fg2);min-width:0}
+.ts.red{background:var(--red-bg)}.ts.green{background:var(--green-bg)}.ts.orange{background:var(--ask-bg)}
+.red .htext,.ts.red .who,.ts.red .tag,.tp.red .ptext{color:var(--red-ink)}
+.green .htext,.ts.green .who,.ts.green .tag,.tp.green .ptext{color:var(--green-ink)}
+.orange .htext,.ts.orange .who,.ts.orange .tag,.tp.orange .ptext{color:var(--ask-ink)}
+.tp.red .tdot{background:var(--red)}.tp.green .tdot{background:var(--green)}.tp.orange .tdot{background:var(--orange)}
+.fsec{display:flex;flex-direction:column;gap:8px}
+.flist{border-radius:10px;box-shadow:0 0 0 1px var(--line);overflow:hidden}
+.frow{display:flex;align-items:center;gap:8px;padding:7px 12px;border-top:1px solid var(--line);font-size:13px;color:var(--fg2)}.frow:first-child{border-top:0}
+.fico{width:10px;height:12px;border-radius:2px;box-shadow:inset 0 0 0 1.2px var(--fg4);flex:none}
+.loc{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--bg);border-radius:8px;padding:6px 6px 6px 10px}
+.mono{font:12px/1.5 ui-monospace,'SF Mono',Menlo,monospace;color:var(--fg2);overflow-wrap:anywhere;flex:1 1 220px;min-width:0}
+.raw{margin:0;padding:10px 12px;background:var(--bg);border-radius:8px;font:12px/1.6 ui-monospace,'SF Mono',Menlo,monospace;color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere}
+.tb{appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font-size:12px;font-weight:500;color:var(--blue-t);cursor:pointer;white-space:nowrap}
+.tb:hover{background:var(--blue-a)}
+.skel{display:flex;flex-direction:column;gap:10px}.skel i{display:block;height:10px;border-radius:4px;background:var(--line)}.skel i:first-child{height:58px;border-radius:10px}
+.dstate{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:12px 0}
+.dstate b{font-size:15px}.dstate p{margin:0;font-size:13px;line-height:1.6;color:var(--fg2)}
+.pj-tip{position:fixed;z-index:40;max-width:320px;padding:4px 8px;border-radius:6px;background:var(--inv-bg);color:var(--inv-fg);font-size:12px;line-height:1.4;pointer-events:none;overflow-wrap:anywhere;box-shadow:var(--sh-seg)}
+@media (max-width:1199.98px){
+.app,.app.has-sel{grid-template-columns:64px minmax(0,1fr)}
+.side{display:none}.rail{display:flex}
+.det{position:absolute;top:0;right:0;height:100%;width:400px;box-shadow:var(--sh-hi)}
+.scrim{display:block}
 }
-@media (max-width:1179.98px){.only-l{display:none!important}}
-@media (min-width:1180px){.only-ml{display:none!important}.fold:not(.ex) .f6{display:none!important}}
-@media (min-width:1600px){
-.r-h1{padding:8px 28px}.r-h2{padding:0 28px 10px}.r-main{padding:20px 28px 32px}
-.r-attn{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+@media (max-width:899.98px){
+.app,.app.has-sel{display:block;height:auto;overflow:visible}
+.rail,.top,.scrim{display:none}
+.sc{overflow:visible}
+.ntop{display:flex;flex-direction:column;gap:12px;padding:12px 16px 4px;border-bottom:1px solid var(--line);background:var(--side)}
+.nhead{display:flex;align-items:center;gap:10px;font-size:15px}.nhead b{font-weight:700}.nhead span{font-weight:500;color:var(--fg2)}
+.nhead .thm{width:32px;height:32px;border-radius:8px;background:var(--card);box-shadow:var(--sh)}
+.segt.nv button{height:30px;font-size:13px}
+.nmeta{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--fg3);padding-bottom:8px}
+.nmeta .tb{font-size:11px;color:var(--red-ink);padding:0}
+.ct{padding:16px 16px 32px}
+.stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+.wall{flex-direction:column;overflow:visible}
+.col{width:100%;min-height:0}.col.e{display:none}.gnote{display:block}
+.det{position:fixed;inset:0;width:100%;height:100%;border-left:0}
 }
-.fold:not(.ex) .f5{display:none!important}
-.lb-less,.ex .lb-more{display:none}.ex .lb-less{display:inline}
-body[data-view="mixed"] .v-project,body[data-view="project"] .v-mixed{display:none!important}
-body[data-range="10"] .rg:not([data-r="10"]),body[data-range="7d"] .rg:not([data-r="7d"]),body[data-range="today"] .rg:not([data-r="today"]){display:none!important}
-.seg{background:transparent;color:var(--fg2);box-shadow:none}
-.seg:not(:disabled):hover{background:var(--press1)}.seg:not(:disabled):active{background:var(--press2)}
-.seg:focus-visible,.tb:focus-visible,.thm:focus-visible,a:focus-visible{outline:none;box-shadow:0 0 0 3px var(--focus)!important}
-.tb:hover{background:var(--blue-a)!important}.tb:active{color:var(--blue-t)!important}.tb-row:hover{background:var(--hover)!important}
-.hv-row:hover{background:var(--hover)!important}.hv-card:hover{box-shadow:var(--sh-hover)!important}
-.hv-stat:hover{filter:var(--stat-hover)}.hv-ref:hover{background:var(--bg)}.lk:hover{text-decoration:underline!important}
-.thm:hover{background:var(--seg-track)!important}.thm:active{background:var(--press2)!important}
-.pi2{width:auto!important;min-width:14px;padding:0 2px;box-sizing:border-box}
-section[tabindex="-1"]:focus{outline:none}
-.pj{min-width:100%}@media (min-width:900px){.pj{min-width:320px}}
+.pj{display:flex;align-items:center;min-width:0}
+.pj-track{display:flex;align-items:center;padding:2px;border-radius:8px;background:var(--seg);gap:2px;min-width:0;max-width:100%;flex:1}
+.pj .seg{appearance:none;border:0;height:28px;border-radius:6px;font-size:13px;font-weight:500;padding:0 10px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;max-width:160px;flex:none;background:transparent;color:var(--fg2)}
+.pj .seg.on{background:var(--card);color:var(--fg);box-shadow:var(--sh-seg)}
+.pj .seg:not(:disabled):not(.on):hover{background:var(--sel)}.pj .seg:disabled{cursor:not-allowed;color:var(--red-ink)}
+.pj .seg .c3{font-weight:400}.pj .pdot{width:7px;height:7px;border-radius:50%;flex:none}.pj .pdot.w{background:var(--orange)}.pj .pdot.s{background:var(--red)}
 .pj-sc{display:flex;gap:2px;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;padding:3px;margin:-3px}
 .pj-sc::-webkit-scrollbar{display:none}
 @media (prefers-reduced-motion:no-preference){.pj-sc{scroll-behavior:smooth}}
 .pj-sc.fl{-webkit-mask-image:linear-gradient(90deg,transparent 3px,black 27px);mask-image:linear-gradient(90deg,transparent 3px,black 27px)}
 .pj-sc.fr{-webkit-mask-image:linear-gradient(270deg,transparent 3px,black 27px);mask-image:linear-gradient(270deg,transparent 3px,black 27px)}
 .pj-sc.fl.fr{-webkit-mask-image:linear-gradient(90deg,transparent 3px,black 27px,black calc(100% - 27px),transparent calc(100% - 3px));mask-image:linear-gradient(90deg,transparent 3px,black 27px,black calc(100% - 27px),transparent calc(100% - 3px))}
-.pj-arr{display:none;appearance:none;border:0;background:transparent;width:22px;height:22px;border-radius:5px;padding:0;flex:none;align-items:center;justify-content:center;color:var(--fg2);cursor:pointer}
+.pj-arr{display:none;appearance:none;border:0;background:transparent;width:26px;height:28px;border-radius:6px;padding:0;flex:none;align-items:center;justify-content:center;color:var(--fg2);cursor:pointer}
 .pj-track.ov .pj-arr{display:flex}
-.pj-arr:hover{background:var(--press1)}.pj-arr:active{background:var(--press2)}
-.pj-arr[aria-disabled="true"]{color:var(--fg4);cursor:default;background:transparent!important}
-.pj-arr:focus-visible{outline:none;box-shadow:0 0 0 3px var(--focus)}
-.pj-tip{position:fixed;z-index:20;max-width:320px;padding:4px 8px;border-radius:6px;background:var(--inv-bg);color:var(--inv-fg);font-size:12px;line-height:1.4;pointer-events:none;overflow-wrap:anywhere;box-shadow:var(--sh-seg)}
+.pj-arr:hover{background:var(--sel)}
+.pj-arr[aria-disabled="true"]{color:var(--fg4);cursor:default;background:transparent}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 """
 
-# 深浅两套颜色（B26）。暗色值照抄 BoardDark 稿；稿里没有的（详情面板、按下、焦点环、遮罩等）按同一规律推，见开发说明。
-# 页面上所有颜色都写 var(--名字)；标签页图标（FAVICON_SVG）和彩色图标上的白字不随主题变。
+# 深浅两套颜色（B26 起；B50 按分层设计稿换成新的一套）。页面上所有颜色都写 var(--名字)；
+# 标签页图标（FAVICON_SVG）和彩色图标上的白字（#ffffff）不随主题变。
 THEME_LIGHT = {
-    "bg": "#f5f5f7", "fg": "#1d1d1f", "fg2": "#3a3a3c", "fg3": "#6e6e73", "fg4": "#aeaeb2",
-    "mute": "#c7c7cc", "off": "#d1d1d6", "other": "#636366", "card": "#ffffff",
-    "inv-bg": "#1d1d1f", "inv-fg": "#ffffff", "chip": "#e5e5ea", "lane": "#ebebef", "track": "#d8d8dd",
-    "sep": "#f2f2f5", "line": "#dcdce1", "hover": "#fafafc", "header": "rgba(246,246,248,.94)",
-    "seg-track": "rgba(118,118,128,.12)",
+    "bg": "#f5f5f7", "side": "#efeff2", "card": "#ffffff", "col": "#ebebef", "hover": "#fafafc",
+    "fg": "#1d1d1f", "fg2": "#3a3a3c", "fg3": "#616166", "fg4": "#aeaeb2", "line": "#dcdce1",
+    "sel": "rgba(0,0,0,.06)", "seg": "rgba(118,118,128,.14)", "scrim": "rgba(0,0,0,.18)",
+    "orange": "#ff9500", "red": "#ff3b30", "green": "#28cd41", "blue": "#007aff", "blue-t": "#0062cc", "blue-a": "rgba(0,122,255,.08)",
+    "ask-bg": "#fff5e6", "red-bg": "#fff0ef", "green-bg": "#eaf8ed", "ask-bd": "#ffd8a8",
+    "ask-ink": "#a14a00", "red-ink": "#d70015", "green-ink": "#1d7a34",
+    "inv-bg": "#1d1d1f", "inv-fg": "#ffffff",
+    "sh": "0 0 0 .5px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.05)",
+    "sh-hi": "0 0 0 .5px rgba(0,0,0,.14),0 4px 12px rgba(0,0,0,.10)",
+    "sh-sel": "0 0 0 1.5px #6e6e73,0 4px 12px rgba(0,0,0,.08)",
+    "sh-seg": "0 1px 2px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.06)",
     "logo-bg": "#161618", "logo-dot": "#ffffff", "logo-dim": "#5c5c60", "logo-org": "#ff9500", "logo-ring": "rgba(255,255,255,0)",
-    "orange": "#ff9500", "red": "#ff3b30", "green": "#28cd41", "blue": "#007aff", "blue-t": "#0062cc",
-    "blue-a": "rgba(0,122,255,.08)", "focus": "rgba(0,122,255,.35)",
-    "red-t": "#d70015", "red-h": "#b0000f", "org-t": "#c45a00", "org-h": "#a14a00",
-    "ask-fg": "#5c3200", "ask-bg": "#fff5e6", "red-bg": "#fff0ef", "wait-bd": "#ffd8a8", "red-bd": "#ffc9c5",
-    "sh-panel": "0 0 0 .5px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)",
-    "sh-card": "0 0 0 .5px rgba(0,0,0,.10),0 1px 2px rgba(0,0,0,.06)",
-    "sh-hover": "0 0 0 .5px rgba(0,0,0,.16),0 4px 12px rgba(0,0,0,.10)",
-    "sh-seg": "0 1px 2px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.06)",
-    "ring20": "rgba(0,0,0,.2)", "ring15": "rgba(0,0,0,.15)", "ring08": "rgba(0,0,0,.08)",
-    "press1": "rgba(0,0,0,.05)", "press2": "rgba(0,0,0,.09)", "scrim": "rgba(0,0,0,.09)",
-    "stat-hover": "brightness(.98)",
 }
 THEME_DARK = {
-    "bg": "#1c1c1e", "fg": "#f5f5f7", "fg2": "#d1d1d6", "fg3": "#98989d", "fg4": "#636366",
-    "mute": "#545458", "off": "#48484a", "other": "#aeaeb2", "card": "#2c2c2e",
-    "inv-bg": "#f5f5f7", "inv-fg": "#1c1c1e", "chip": "#3a3a3c", "lane": "#242426", "track": "#3a3a3c",
-    "sep": "#38383a", "line": "#3a3a3c", "hover": "#323235", "header": "rgba(36,36,38,.94)",
-    "seg-track": "rgba(118,118,128,.24)",
-    "logo-bg": "#161618", "logo-dot": "#ffffff", "logo-dim": "#5c5c60", "logo-org": "#ff9500", "logo-ring": "rgba(255,255,255,.22)",
-    "orange": "#ff9f0a", "red": "#ff453a", "green": "#32d74b", "blue": "#0a84ff", "blue-t": "#409cff",
-    "blue-a": "rgba(10,132,255,.16)", "focus": "rgba(10,132,255,.5)",
-    "red-t": "#ff6961", "red-h": "#ff6961", "org-t": "#ffb340", "org-h": "#ffb340",
-    "ask-fg": "#ffd9a0", "ask-bg": "#3a2a12", "red-bg": "#3a1f1e", "wait-bd": "#6b4a1a", "red-bd": "#6b2a27",
-    "sh-panel": "0 0 0 .5px rgba(255,255,255,.08),0 1px 3px rgba(0,0,0,.3)",
-    "sh-card": "0 0 0 .5px rgba(255,255,255,.10),0 1px 2px rgba(0,0,0,.3)",
-    "sh-hover": "0 0 0 .5px rgba(255,255,255,.16),0 4px 12px rgba(0,0,0,.4)",
+    "bg": "#1c1c1e", "side": "#202022", "card": "#2c2c2e", "col": "#242426", "hover": "#323235",
+    "fg": "#f5f5f7", "fg2": "#d1d1d6", "fg3": "#a3a3a8", "fg4": "#636366", "line": "#3a3a3c",
+    "sel": "rgba(255,255,255,.08)", "seg": "rgba(118,118,128,.24)", "scrim": "rgba(0,0,0,.45)",
+    "orange": "#ff9f0a", "red": "#ff453a", "green": "#32d74b", "blue": "#0a84ff", "blue-t": "#409cff", "blue-a": "rgba(10,132,255,.16)",
+    "ask-bg": "#3a2a12", "red-bg": "#3a1f1e", "green-bg": "#1e3323", "ask-bd": "#6b4a1a",
+    "ask-ink": "#ffb340", "red-ink": "#ff6961", "green-ink": "#4ade6b",
+    "inv-bg": "#f5f5f7", "inv-fg": "#1c1c1e",
+    "sh": "0 0 0 .5px rgba(255,255,255,.08),0 1px 2px rgba(0,0,0,.3)",
+    "sh-hi": "0 0 0 .5px rgba(255,255,255,.16),0 4px 12px rgba(0,0,0,.45)",
+    "sh-sel": "0 0 0 1.5px #98989d,0 4px 12px rgba(0,0,0,.4)",
     "sh-seg": "0 1px 2px rgba(0,0,0,.4),0 0 0 .5px rgba(255,255,255,.06)",
-    "ring20": "rgba(255,255,255,.2)", "ring15": "rgba(255,255,255,.15)", "ring08": "rgba(255,255,255,.08)",
-    "press1": "rgba(255,255,255,.06)", "press2": "rgba(255,255,255,.1)", "scrim": "rgba(0,0,0,.4)",
-    "stat-hover": "brightness(1.12)",
+    "logo-bg": "#161618", "logo-dot": "#ffffff", "logo-dim": "#5c5c60", "logo-org": "#ff9500", "logo-ring": "rgba(255,255,255,.22)",
 }
 
 
@@ -1105,52 +961,285 @@ THEME_CSS = (
     ':root[data-theme="dark"]{' + theme_vars(THEME_DARK, "dark") + "}"
 )
 
-# 放在 <head> 里、样式表之后：页面画出来之前就定好主题，刷新（含服务模式 30 秒自动重载）不闪。
+# 放在 <head> 里、样式表之后：页面画出来之前就定好主题，不闪。
 THEME_HEAD_SCRIPT = (
     "(function(){try{var t=localStorage.getItem('__TK__');"
     "if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}})();"
 )
 
-# 切换按钮：图形照官网稿（Site.dc.html）右上角的半圆图标。点一下换成和当前相反的主题并记住。
-THEME_BUTTON = (
-    '<button type="button" class="thm" data-act="theme" aria-label="切换深色 / 浅色" title="切换深色 / 浅色" '
-    'style="appearance:none;border:0;background:transparent;width:36px;height:36px;border-radius:999px;cursor:pointer;'
-    'display:flex;align-items:center;justify-content:center;flex:none;color:var(--fg2);padding:0;">'
-    '<span style="width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1.5px currentColor;'
-    'background:linear-gradient(90deg,currentColor 50%,transparent 50%);"></span></button>'
-)
 
-# 只存三项选择（视图、项目、已完成范围）；读不到或值无效时用默认值。
-# 页内跳转（href="#…"）：普通点击由脚本滚动并把焦点移到目标区块，不改地址栏、不加历史记录；
-# “#” 和 “#top” 照浏览器原本的规矩回到页顶（“未完成”格就是 href="#"）；带修饰键的点击交给浏览器。带旧锚点打开或手动改锚点时，先滚到目标，再用 replaceState 去掉锚点。
-# 宽屏（≥ 900）页头 sticky、top 为负，只留项目行固定在顶上（B46）；跳转时让出固定栏的可见高度（页头总高 + 负 top）再加 12px，
-# 实时量，项目行换行变高也对；窄屏页头不是 sticky，偏移为 0。
-# 项目栏（B48）：一行放不下时出 ‹ ›，一次翻一屏并对齐到按钮边；有内容的一侧渐隐；选中项和聚焦项自动滚入；名字被截断才出提示。
-# 提示（B49）：鼠标悬停 0.4 秒出、移开就收，点击带来的焦点不算；只有键盘聚焦（:focus-visible）时聚焦期间一直出，鼠标从别的按钮移开后回到聚焦按钮的提示。
-# 本脚本在 <body> 开头运行、页头还没生成，项目栏部分等 DOMContentLoaded 再跑。平滑滚动交给 CSS（.pj-sc 只在
-# prefers-reduced-motion:no-preference 时 scroll-behavior:smooth），脚本里不用 matchMedia；瞬间跳时临时改成 auto。
-SCRIPT = """(function(){var b=document.body,K='__KEY__',M=__MAP__,N={};for(var k in M)N[M[k]]=k;
-try{var s=JSON.parse(localStorage.getItem(K)||'{}')||{};if(s.view==='mixed'||s.view==='project')b.setAttribute('data-view',s.view);
-if(typeof s.project==='string'&&Object.prototype.hasOwnProperty.call(M,s.project))b.setAttribute('data-project',M[s.project]);
-if(s.range==='10'||s.range==='7d'||s.range==='today')b.setAttribute('data-range',s.range);}catch(e){}
-function save(){try{localStorage.setItem(K,JSON.stringify({view:b.getAttribute('data-view'),project:N[b.getAttribute('data-project')]||'全部',range:b.getAttribute('data-range')}));}catch(e){}}
-document.addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('button');if(!t||t.disabled)return;
-var set=t.getAttribute('data-set');if(set){b.setAttribute('data-'+set,t.getAttribute('data-k'));save();return;}
-if(t.getAttribute('data-act')==='more'){var f=t.closest('.fold');if(f)f.classList.toggle('ex');}
-if(t.getAttribute('data-act')==='theme'){var r=document.documentElement,nx=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',nx);try{localStorage.setItem('__TK__',nx);}catch(e){}}});
-function jump(id,focus){if(!id||id==='top'){window.scrollTo(0,0);return;}var el=document.getElementById(id);if(!el)return;
-var hd=document.querySelector('header'),o=0;
-if(hd){var cs=getComputedStyle(hd);if(cs.position==='sticky')o=hd.offsetHeight+(parseFloat(cs.top)||0)+12;}
-window.scrollTo(0,el.getBoundingClientRect().top+window.pageYOffset-o);
-if(focus){if(!el.hasAttribute('tabindex'))el.setAttribute('tabindex','-1');try{el.focus({preventScroll:true});}catch(e){}}}
-function hid(h){try{return decodeURIComponent(h);}catch(e){return h;}}
-document.addEventListener('click',function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
-var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a)return;e.preventDefault();jump(hid(a.getAttribute('href').slice(1)),true);});
-function dropHash(){if(!location.hash)return;jump(hid(location.hash.slice(1)),false);
-try{history.replaceState(history.state,'',location.pathname+location.search);}catch(e){}}
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',dropHash);else dropHash();
-window.addEventListener('hashchange',dropHash);
-function pj(){var tr=document.querySelector('.pj-track');if(!tr)return;var sc=tr.querySelector('.pj-sc'),aL=tr.querySelector('.pj-arr[data-dir="-1"]'),aR=tr.querySelector('.pj-arr[data-dir="1"]'),F=24;
+# ---------------------------------------------------------------- 页面脚本（B50）
+# CORE_JS：画页面（view）和按 key 的局部更新（morph），只用 document.createElement / createTextNode，
+# 测试里用 node + 最小假 DOM 直接跑这一段。所有文字都走 textContent / 文本节点，不用 innerHTML。
+# key（data-k）：卡片 card-<路径>、总览行 row-、已完成行 done-、格式有误行 err-、左栏任务 kid-、时间线条目 tl-、列 col-<岗位>。
+# 带 class="fp" 的元素参与 FLIP（刷新时换位置的滑过去、新出现的淡入）。
+CORE_JS = r"""
+function h(tag,a,kids){var e=document.createElement(tag),k,v;
+  if(a)for(k in a){v=a[k];if(v===null||v===undefined||v===false)continue;if(k==='text')e.textContent=String(v);else e.setAttribute(k,v===true?'':String(v));}
+  if(kids)add(e,kids);return e;}
+function add(e,kids){for(var i=0;i<kids.length;i++){var c=kids[i];if(c===null||c===undefined||c===false||c==='')continue;
+  if(Array.isArray(c))add(e,c);else e.appendChild(typeof c==='object'?c:document.createTextNode(String(c)));}}
+function logo(size){var ns='http:/'+'/www.w3.org/2000/svg',s=document.createElementNS(ns,'svg'),u=document.createElementNS(ns,'use');
+  s.setAttribute('class','logo');s.setAttribute('width',size);s.setAttribute('height',size);s.setAttribute('viewBox','0 0 100 100');s.setAttribute('aria-hidden','true');s.setAttribute('focusable','false');
+  u.setAttribute('href','#soloco-logo');s.appendChild(u);return s;}
+function keyOf(n){return n.nodeType===1?n.getAttribute('data-k'):null;}
+// 用新树 to 更新页面上的旧树 from：属性和文字逐个比较，只改变了的；带 data-k 的元素在整页范围按 key 配对，
+// 换了父元素也搬同一个节点（滚动、焦点、展开都跟着），没有配上的才新建或删除。
+function morph(from,to){var keys={},all=from.querySelectorAll('[data-k]'),i;
+  for(i=0;i<all.length;i++)keys[all[i].getAttribute('data-k')]=all[i];sync(from,to,keys);}
+function sync(f,t,keys){
+  if(f.nodeType!==1){if(f.nodeValue!==t.nodeValue)f.nodeValue=t.nodeValue;return;}
+  var fa=f.attributes,ta=t.attributes,i,n;
+  for(i=fa.length-1;i>=0;i--){n=fa[i].name;if(!t.hasAttribute(n))f.removeAttribute(n);}
+  for(i=0;i<ta.length;i++){n=ta[i].name;if(f.getAttribute(n)!==ta[i].value)f.setAttribute(n,ta[i].value);}
+  kids(f,t,keys);}
+function same(a,b){return a.nodeType===b.nodeType&&(a.nodeType!==1||a.nodeName===b.nodeName);}
+function claim(keys,n){var k=keyOf(n),o=k&&keys[k];if(o&&o.nodeName===n.nodeName){delete keys[k];return o;}return null;}
+function kids(f,t,keys){var nk=[],c,i,n,o,cur=f.firstChild;for(c=t.firstChild;c;c=c.nextSibling)nk.push(c);
+  for(i=0;i<nk.length;i++){n=nk[i];o=null;
+    if(keyOf(n))o=claim(keys,n);else if(cur&&!keyOf(cur)&&same(cur,n))o=cur;
+    if(o){if(o===cur)cur=cur.nextSibling;else f.insertBefore(o,cur);sync(o,n,keys);}
+    else{f.insertBefore(n,cur);adopt(n,keys);}}
+  while(cur){c=cur.nextSibling;f.removeChild(cur);cur=c;}}
+// 新插入的整棵子树里，凡是旧页面上有同 key 的元素，换回旧节点
+function adopt(n,keys){if(n.nodeType!==1)return;var ds=n.querySelectorAll('[data-k]'),i,d,o,p;
+  for(i=0;i<ds.length;i++){d=ds[i];for(p=d.parentNode;p&&p!==n;p=p.parentNode){}if(p!==n)continue;
+    o=claim(keys,d);if(o){d.parentNode.replaceChild(o,d);sync(o,d,keys);}}}
+
+var STC={'待开始':'r0','进行中':'r1','等你决定':'r2','返工中':'r3','已完成':'r4'};
+function ring(st,k){return h('span',{'class':'ring '+(STC[st]||'r1')+(k?' k':''),title:st},[h('i')]);}
+function tier(s){var z={'小':1,'中':2,'大':3}[s]||1;return h('span',{'class':'tier t'+z,title:s+'档'},[h('i'),h('i'),h('i')]);}
+function sqc(base,pi){return base+(pi.length>1?' sq2':'');}
+function cmpU(a,b){return a.u<b.u?1:a.u>b.u?-1:0;}
+function sev(t){return t.wait?0:t.stuck?1:t.st==='返工中'?2:t.st==='进行中'?3:4;}
+function bySev(a,b){return sev(a)-sev(b)||cmpU(a,b);}
+// 派生数据：按任务分好的几组，挂在 D 上只算一次（数据换了 D 就是新对象）
+function prep(D){if(D._p)return D._p;var P={ri:{},sec:{},pi:{},open:[],wait:[],stuck:[],done:[],task:{}};
+  D.roles.forEach(function(r){P.ri[r[0]]=r[1];P.sec[r[0]]=r[2];});
+  D.projects.forEach(function(p){P.pi[p.name]=p.pi;});
+  D.tasks.forEach(function(t){P.task[t.k]=t;if(t.done)P.done.push(t);else{P.open.push(t);if(t.wait)P.wait.push(t);else if(t.stuck)P.stuck.push(t);}});
+  P.wait.sort(function(a,b){return -cmpU(a,b);});
+  P.stuck.sort(function(a,b){return (b.rw*2+b.days)-(a.rw*2+a.days);});
+  P.done.sort(cmpU);P.errN=D.problems.length+D.missing.length;
+  D._p=P;return P;}
+function piOf(P,p){if(Object.prototype.hasOwnProperty.call(P.pi,p))return P.pi[p];var c=(p||'?').trim().charAt(0)||'?';return /[a-z]/i.test(c)?c.toUpperCase():c;}
+function ri(P,r){return Object.prototype.hasOwnProperty.call(P.ri,r)?P.ri[r]:(r||'?').charAt(0);}
+// 卡片墙的分组：只显示范围内有未完成卡的板块（一个都没有时按第一个板块）；项目负责人放在第一组最前
+function groupsOf(D,P,scope){var has={},out=[];scope.forEach(function(t){has[P.sec[t.r]]=1;});
+  D.sectors.forEach(function(s){if(has[s[0]])out.push({key:s[0],roles:s[1].slice()});});
+  if(!out.length)out.push({key:D.sectors[0][0],roles:D.sectors[0][1].slice()});
+  out[0].roles.unshift(D.lead);return out;}
+function doneOf(P,proj){return proj?P.done.filter(function(t){return t.p===proj;}):P.done;}
+function doneSel(D,P,range,proj){var today=D.now.slice(0,10),all=doneOf(P,proj);
+  if(range==='7d')return all.filter(function(t){return t.days<7;});
+  if(range==='today')return all.filter(function(t){return t.u.slice(0,10)===today;});
+  return all.slice(0,10);}
+function projKey(D,name){for(var i=0;i<D.projects.length;i++)if(D.projects[i].name===name)return 'p'+(i+1);return 'p0';}
+
+function openA(cls,key,t,kids,extra){var a={'class':cls,'data-k':key,href:t.href,'data-act':'open','data-path':t.k};if(extra)for(var x in extra)a[x]=extra[x];return h('a',a,kids);}
+function projBadge(P,p,cls){var pi=piOf(P,p);return h('span',{'class':'rpj',title:p},[h('span',{'class':sqc(cls||'sq16',pi)},[pi]),h('span',{'class':'ell'},[p])]);}
+function roleBadge(P,r){return h('span',{'class':'rrole'},[h('span',{'class':'av'},[ri(P,r)]),r]);}
+
+function card(S,P,t,showProj){var on=S.sel===t.k;
+  return openA('card fp'+(on?' on':''),'card-'+t.k,t,[
+    (t.wait||t.stuck)?h('span',{'class':'mk ell '+(t.wait?'w':'s')},[t.wait?(t.stuck?'等你决定 · 也卡住':'等你决定'):'卡住 · '+t.reason]):null,
+    showProj?h('span',{'class':'cproj',title:t.p},[h('span',{'class':sqc('sq14',piOf(P,t.p))},[piOf(P,t.p)]),h('span',{'class':'ell'},[t.p])]):null,
+    h('span',{'class':'ctitle',title:t.n},[t.n]),
+    h('span',{'class':'cmeta'},[ring(t.st),h('span',{'class':'nw'},[t.st]),tier(t.s),t.rw>0?h('span',{'class':'rw'},['返工 '+t.rw]):null,
+      h('span',{'class':'fx'}),h('span',{'class':'ago'+(t.stale?' red':''),title:t.u},[t.ago])])],
+    {'aria-label':t.n+'，'+t.st+(t.wait?'，等你决定':'')+(t.stuck?'，卡住：'+t.reason:''),'aria-current':on?'true':null});}
+
+function sideView(S,D,P,v){var W=P.wait.length,Sn=P.stuck.length;
+  var views=[['overview','总览'],['stages','按环节'],['done','已完成']].map(function(x){var on=S.view===x[0];
+    return h('button',{type:'button','class':'vbtn'+(on?' on':''),'data-act':'view','data-v':x[0],'aria-current':on?'page':null},[h('span',{'class':'lb'},[x[1]]),
+      x[0]==='overview'?[W?h('span',{'class':'pill w',title:'等你决定','data-num':'v-w'},[W]):null,Sn?h('span',{'class':'pill s',title:'卡住','data-num':'v-s'},[Sn]):null]
+      :h('span',{'class':'c3','data-num':'v-'+x[0]},[x[0]==='stages'?P.open.length:P.done.length])]);});
+  var list=D.projects.map(function(p){var l=P.open.filter(function(t){return t.p===p.name;}),w=0,s=0,exp=!!S.exp[p.name],cur=S.view==='project'&&S.proj===p.name;
+    l.forEach(function(t){if(t.wait)w++;else if(t.stuck)s++;});
+    var ks=l.filter(function(t){return t.st!=='待开始';}).sort(bySev);
+    return h('div',{'class':'pblk'},[h('div',{'class':'prow'+(cur?' on':'')},[
+        h('button',{type:'button','class':'pexp','data-act':'exp','data-p':p.name,'aria-expanded':exp?'true':'false','aria-label':(exp?'收起 ':'展开 ')+p.name},[h('i')]),
+        h('button',{type:'button','class':'psel','data-act':'proj','data-p':p.name,title:p.name,'aria-current':cur?'page':null},[
+          h('span',{'class':sqc('sq',p.pi)},[p.pi]),h('span',{'class':'ell'},[p.name]),
+          w?h('span',{'class':'pill sm w',title:'等你决定'},[w]):null,s?h('span',{'class':'pill sm s',title:'卡住'},[s]):null,
+          h('span',{'class':'popen',title:'未完成','data-num':'po-'+p.name},[l.length])])]),
+      exp?h('div',{'class':'kids'},ks.length?ks.map(function(t){var on=S.sel===t.k;
+          return openA('kid fp'+(on?' on':''),'kid-'+t.k,t,[ring(t.st,1),h('span',{'class':'ell'},[t.n]),(t.wait||t.stuck)?h('span',{'class':'kdot '+(t.wait?'w':'s')}):null],{title:t.n});})
+        :[h('div',{'class':'nokids'},['没有进行中的任务'])]):null]);});
+  var miss=D.missing.map(function(m){return h('div',{'class':'pblk'},[h('div',{'class':'prow'},[h('span',{'class':'pexp'}),
+    h('button',{type:'button','class':'psel',disabled:true,title:'找不到路径：'+m.path},[h('span',{'class':'sq'},['!']),h('span',{'class':'ell'},[m.name]),h('span',{'class':'popen'},['⚠'])])])]);});
+  return h('aside',{'class':'side','aria-label':'导航'},[
+    h('div',{'class':'brand'},[logo(24),h('b',null,['SoloCo']),h('span',null,['看板'])]),
+    h('nav',{'class':'vnav','aria-label':'视图'},views),
+    h('div',{'class':'plh'},[h('span',null,['项目']),h('span',{'class':'tn'},[D.projects.length])]),
+    h('div',{'class':'plist','data-k':'plist'},[list,miss]),
+    h('div',{'class':'sfoot'},[P.errN?h('button',{type:'button','class':'errbtn'+(S.view==='errors'?' on':''),'data-act':'view','data-v':'errors'},[h('span',{'class':'ebang'},['!']),h('span',{'class':'fx'},['格式有误 '+P.errN+' 处']),'›']):null,
+      h('div',{'class':'segt',role:'group','aria-label':'主题'},[['light','浅色'],['dark','深色']].map(function(o){return h('button',{type:'button','data-act':'theme','data-t':o[0],'aria-pressed':v.theme===o[0]?'true':'false'},[o[1]]);}))])]);}
+
+function railView(S,D,P,v){var W=P.wait.length,Sn=P.stuck.length;
+  return h('aside',{'class':'rail','aria-label':'导航'},[logo(28),
+    [['overview','总览'],['stages','环节'],['done','完成']].map(function(x){var on=S.view===x[0];
+      return h('button',{type:'button','class':'rbtn'+(on?' on':''),'data-act':'view','data-v':x[0],title:{overview:'总览',stages:'按环节',done:'已完成'}[x[0]],'aria-current':on?'page':null},[x[1],
+        x[0]==='overview'&&W+Sn?h('span',{'class':'rdot '+(W?'w':'s')}):null]);}),
+    h('span',{'class':'rsep'}),
+    h('div',{'class':'rlist','data-k':'rlist'},D.projects.map(function(p){var l=P.open.filter(function(t){return t.p===p.name;}),w=l.some(function(t){return t.wait;}),s=l.some(function(t){return t.stuck;}),on=S.view==='project'&&S.proj===p.name;
+      return h('button',{type:'button','class':'rproj'+(p.pi.length>1?' two':'')+(on?' on':''),'data-act':'proj','data-p':p.name,title:p.name,'aria-label':p.name,'aria-current':on?'page':null},[p.pi,(w||s)?h('span',{'class':'rpd '+(w?'w':'s')}):null]);})),
+    P.errN?h('button',{type:'button','class':'rerr','data-act':'view','data-v':'errors',title:'格式有误 '+P.errN+' 处'},['! '+P.errN]):null,
+    h('button',{type:'button','class':'thm','data-act':'theme',title:v.theme==='dark'?'切换到浅色':'切换到深色','aria-label':v.theme==='dark'?'切换到浅色':'切换到深色'},[h('i')])]);}
+
+function narrowTop(S,D,P,v){var cur=S.view==='project'?projKey(D,S.proj):'p0';
+  var seg=function(key,name,count,dot,act){var on=key===cur;return h('button',{type:'button','class':'seg'+(on?' on':''),'data-k':key,'data-act':'proj','data-p':act,'aria-pressed':on?'true':'false'},[
+    h('span',{'class':'pj-n ell'},[name]),dot?h('span',{'class':'pdot '+dot}):null,h('span',{'class':'c3'},[count])]);};
+  var segs=D.projects.map(function(p,i){var l=P.open.filter(function(t){return t.p===p.name;});
+    return seg('p'+(i+1),p.name,l.length,l.some(function(t){return t.wait;})?'w':l.some(function(t){return t.stuck;})?'s':'',p.name);});
+  D.missing.forEach(function(m){segs.push(h('button',{type:'button','class':'seg',disabled:true,title:'找不到路径：'+m.path},[h('span',{'class':'ell'},[m.name]),'⚠']));});
+  var chev=function(d,dir,label){return h('button',{type:'button','class':'pj-arr','data-dir':dir,'aria-label':label,'aria-disabled':'true'},[h('span',{text:d})]);};
+  return h('div',{'class':'ntop'},[
+    h('div',{'class':'nhead'},[logo(24),h('b',null,['SoloCo']),h('span',null,['看板']),h('span',{'class':'fx'}),
+      h('button',{type:'button','class':'thm','data-act':'theme','aria-label':v.theme==='dark'?'切换到浅色':'切换到深色',title:v.theme==='dark'?'切换到浅色':'切换到深色'},[h('i')])]),
+    h('div',{'class':'segt nv',role:'group','aria-label':'视图'},[['overview','总览'],['stages','按环节'],['done','已完成']].map(function(x){
+      return h('button',{type:'button','data-act':'view','data-v':x[0],'aria-pressed':S.view===x[0]?'true':'false'},[x[1]]);})),
+    h('div',{'class':'pj'},[h('div',{'class':'pj-track','data-k':'pj-track'},[seg('p0','全部',P.open.length,'',''),chev('‹','-1','项目栏向左翻'),
+      h('div',{'class':'pj-sc','data-k':'pj-sc'},segs),chev('›','1','项目栏向右翻')])]),
+    h('div',{'class':'nmeta'},[h('span',{'class':'tn'},[v.check]),h('span',{'class':'fx'}),
+      P.errN?h('button',{type:'button','class':'tb','data-act':'view','data-v':'errors'},['格式有误 '+P.errN+' 处 ›']):null])]);}
+
+function overview(S,D,P){var W=P.wait.length,Sn=P.stuck.length,Ws='停在你这里，拍板后才能往下走';
+  var stat=function(kind,label,n,act,arg){var hot=(kind==='w'||kind==='s')?(n?' '+kind:''):' '+kind;
+    return h('button',{type:'button','class':'stat'+hot+(n?'':' zero'),'data-act':act,'data-v':arg,'data-to':arg},[
+    h('span',{'class':'lb'},[h('span',{'class':'dot'}),label]),h('span',{'class':'n','data-num':'st-'+kind},[n])]);};
+  var out=[h('div',{'class':'stats'},[stat('w','等你决定',W,'jump','wait'),stat('s','卡住',Sn,'jump','stuck'),
+    stat('o','未完成',P.open.length,'view','stages'),stat('d','已完成',P.done.length,'view','done')])];
+  if(!D.tasks.length){out.push(h('div',{'class':'box hello'},[h('i'),h('b',null,['还没有读到任何任务']),
+    h('span',null,['在 '+D.cfgNames.join('、')+' 的任务文件夹里放入 状态.md'+(D.mode==='live'?'，看板会自动出现。':'，然后重新运行脚本。')])]));return out;}
+  out.push(h('div',{'class':'ov2'},[
+    h('section',{'class':'sec',id:'sec-wait',tabindex:'-1','aria-label':'等你决定'},[
+      h('div',{'class':'sh'},[h('span',{'class':'ic w'},['!']),h('h2',null,['等你决定']),h('span',{'class':'n w','data-num':'sh-w'},[W]),h('span',{'class':'note'},[Ws])]),
+      h('div',{'class':'panel'},W?P.wait.map(function(t){return openA('row fp'+(S.sel===t.k?' on':''),'row-'+t.k,t,[
+        h('span',{'class':'rtop'},[h('span',{'class':'rname ell',title:t.n},[t.n]),h('span',{'class':'rmeta'},[projBadge(P,t.p),roleBadge(P,t.r),h('span',{'class':'ago'+(t.stale?' red':'')},[t.ago])])]),
+        t.stuck?h('span',{'class':'reason'},['也卡住：'+t.reason]):null,
+        h('span',{'class':'ask'},[t.ask])]);}):[h('div',{'class':'empty'},['没有等你拍板的事。'])])]),
+    h('section',{'class':'sec',id:'sec-stuck',tabindex:'-1','aria-label':'卡住'},[
+      h('div',{'class':'sh'},[h('span',{'class':'ic s'},['!']),h('h2',null,['卡住']),h('span',{'class':'n s','data-num':'sh-s'},[Sn]),h('span',{'class':'note'},['返工 2 次以上，或超过 '+D.stale+' 天没更新'])]),
+      h('div',{'class':'panel'},Sn?P.stuck.map(function(t){return openA('row s fp'+(S.sel===t.k?' on':''),'row-'+t.k,t,[
+        h('span',{'class':'rtop'},[h('span',{'class':'rname ell',title:t.n},[t.n]),h('span',{'class':'reason'},[t.reason])]),
+        h('span',{'class':'rmeta'},[projBadge(P,t.p),roleBadge(P,t.r),h('span',{'class':'nw'},[t.st])])]);}):[h('div',{'class':'empty'},['没有卡住的任务。'])])])]));
+  return out;}
+
+function wallView(S,D,P,narrow){var proj=S.view==='project'?S.proj:null;
+  var scope=P.open.filter(function(t){return !proj||t.p===proj;}),w=0,s=0;scope.forEach(function(t){if(t.wait)w++;else if(t.stuck)s++;});
+  var dn=proj?P.done.filter(function(t){return t.p===proj;}).length:P.done.length,pi=proj?piOf(P,proj):'';
+  var out=[h('div',{'class':'phead'},[h('div',{'class':'ptitle'},[proj?h('span',{'class':'sq32'},[pi]):null,h('h1',null,[proj||'按环节 · 全部项目'])]),
+    h('div',{'class':'chips'},[h('span',{'class':'chip','data-num':'ch-o'},['未完成 '+scope.length]),w?h('span',{'class':'chip w'},['等你决定 '+w]):null,
+      s?h('span',{'class':'chip s'},['卡住 '+s]):null,
+      // 项目页的“已完成 N”可点：在卡片墙下方展开这个项目的已完成任务（B50 扩范围；全局“已完成”视图不变）
+      proj?h('button',{type:'button','class':'chip d tg'+(S.pdone?' on':''),'data-act':'pdone','aria-expanded':S.pdone?'true':'false','aria-controls':'sec-pdone'},['已完成 '+dn,h('i')])
+        :h('span',{'class':'chip d'},['已完成 '+dn])])])];
+  var pd=proj&&S.pdone?doneSection(S,D,P,proj):null;
+  if(!scope.length){out.push(h('div',{'class':'box'},['没有未完成的任务。']));if(pd)out.push(pd);return out;}
+  var gs=groupsOf(D,P,scope),multi=gs.length>1;
+  gs.forEach(function(g){var cnt=0,empties=[];
+    var cols=g.roles.map(function(role){var cs=scope.filter(function(t){return t.r===role;}).sort(bySev);cnt+=cs.length;
+      if(!cs.length){empties.push(role);return h('div',{'class':'col e','data-k':'col-'+role,title:role+'：没有任务'},[h('span',{'class':'av l'},[ri(P,role)]),h('span',{'class':'vname'},[role]),h('span',{'class':'ccnt','data-num':'col-'+role},['0'])]);}
+      return h('div',{'class':'col','data-k':'col-'+role},[h('div',{'class':'chead'},[h('span',{'class':'av l'},[ri(P,role)]),h('span',{'class':'cname ell'},[role]),h('span',{'class':'ccnt','data-num':'col-'+role},[cs.length])]),
+        cs.map(function(t){return card(S,P,t,!proj);})]);});
+    out.push(h('section',{'class':'grp','aria-label':g.key+'板块'},[
+      multi?h('div',{'class':'glabel'},[h('span',null,[g.key+'板块']),h('span',{'class':'tn','data-num':'grp-'+g.key},[cnt]),h('span',{'class':'gline'})]):null,
+      h('div',{'class':'wall','data-k':'wall-'+g.key},cols),
+      empties.length?h('div',{'class':'gnote'},['没有任务：'+empties.join('、')]):null]));});
+  if(pd)out.push(pd);
+  return out;}
+
+function doneView(S,D,P){return [doneSection(S,D,P,null)];}
+// 已完成列表：全局视图（proj 为空）和项目页下方共用；行样式、范围分段一样，项目页里不重复写项目名
+function doneSection(S,D,P,proj){var list=doneSel(D,P,S.range,proj),n=doneOf(P,proj).length;
+  var note=S.range==='10'?(n>10?'显示最近 10 条，共 '+n+' 条':'按完成时间倒序'):S.range==='7d'?'最近 7 天 '+list.length+' 条':'今天 '+list.length+' 条';
+  var empty={'10':'还没有已完成的任务。','7d':'最近 7 天没有完成的任务。','today':'今天还没有完成的任务。'}[S.range];
+  return h('section',{'class':'sec'+(proj?' pdone':''),id:proj?'sec-pdone':null,tabindex:proj?'-1':null,'aria-label':proj?proj+' 已完成':'已完成'},[h('div',{'class':'sh'},[h('span',{'class':'ic g'},['✓']),h('h2',null,[proj?'这个项目已完成':'已完成']),h('span',{'class':'n','data-num':proj?'sh-pd':'sh-d'},[n]),h('span',{'class':'note'},[note]),h('span',{'class':'fx'}),
+      h('div',{'class':'segt in',role:'group','aria-label':'范围'},[['10','最近 10 条'],['7d','最近 7 天'],['today','今天']].map(function(o){return h('button',{type:'button','data-act':'range','data-r':o[0],'aria-pressed':S.range===o[0]?'true':'false'},[o[1]]);}))]),
+    h('div',{'class':'panel'},list.length?list.map(function(t){return openA('drow fp'+(S.sel===t.k?' on':''),'done-'+t.k,t,[
+      h('span',{'class':'dl'},[h('span',{'class':'ck'},['✓']),h('span',{'class':'ell',title:t.n},[t.n])]),
+      h('span',{'class':'rmeta'},[proj?null:projBadge(P,t.p),roleBadge(P,t.r),h('span',{'class':'nw'},[t.s+'档'+(t.rw?' · 返工 '+t.rw+' 次':'')]),h('span',{'class':'dtime tn'},[t.u.slice(5)])])]);})
+      :[h('div',{'class':'empty'},[empty])])]);}
+
+function errorsView(S,D,P){var n=P.errN;
+  return [h('section',{'class':'sec'},[h('div',{'class':'sh'},[h('span',{'class':'ic s'},['!']),h('h2',null,['格式有误']),h('span',{'class':'n s'},[n]),h('span',{'class':'note'},['这些状态卡没有上看板，改好后'+(D.mode==='live'?'下一次检查会自动出现':'重新运行脚本')])]),
+    h('div',{'class':'panel'},n?[D.missing.map(function(m){return h('div',{'class':'erow miss'},[h('span',{'class':'epath'},[h('span',{'class':'mtag'},['找不到路径']),m.path]),h('span',{'class':'emsg'},['项目「'+m.name+'」的目录不存在，检查配置里的路径'])]);}),
+      D.problems.map(function(e){return openA('erow fp'+(S.sel===e.k?' on':''),'err-'+e.k,e,[h('span',{'class':'epath',title:e.k},[e.short]),h('span',{'class':'emsg'},[e.msg])]);})]
+      :[h('div',{'class':'empty'},['没有格式有误的状态卡。'])])])];}
+
+// ---- 详情
+function fcell(label,val,o){o=o||{};return h('div',{'class':'fc'},[h('span',{'class':'k'},[label]),h('span',{'class':'v'+(o.cls?' '+o.cls:'')},[o.icon||null,h('span',{'class':'ell',title:o.title||null},[val])]),o.sub?h('span',{'class':'sub'+(o.subRed?' red':'')},[o.sub]):null]);}
+function fieldsView(P,d){var f=d.fields,fe=d.fieldErr,c=[];
+  var bad=function(k){return fcell(k,fe[k]==='缺失'?'缺失':f[k],{cls:'red',sub:fe[k]==='缺失'?'':fe[k],subRed:true});};
+  c.push(fe['状态']?bad('状态'):fcell('状态',f['状态'],{icon:ring(f['状态'])}));
+  c.push(fe['当前环节']?bad('当前环节'):fcell('当前环节',f['当前环节'],{icon:h('span',{'class':'av'},[ri(P,f['当前环节'])])}));
+  c.push(fe['档位']?bad('档位'):fcell('档位',f['档位']+'档',{icon:tier(f['档位'])}));
+  if(fe['返工次数'])c.push(bad('返工次数'));else{var rw=parseInt(f['返工次数'],10),hot=rw>=2&&!d.done;c.push(fcell('返工次数',rw+' 次',{cls:hot?'red':rw===0?'mute':'',sub:hot?'达到卡住条件':''}));}
+  c.push(fe['更新时间']?bad('更新时间'):fcell('更新时间',f['更新时间'].slice(5),{title:f['更新时间'],sub:d.stale?d.ago.replace('天前','天没更新'):d.ago,subRed:d.stale}));
+  var sec=P.sec[f['当前环节']];c.push(fcell('板块',sec==='lead'?'协调':sec||'—'));
+  return h('div',{'class':'fgrid'},c);}
+function tlView(P,d){var last=null,rows=[];
+  d.tl.forEach(function(e){if(e.day!==last){last=e.day;rows.push(h('div',{'class':'tsep'},[h('span',null,[e.day]),h('span',{'class':'gline'})]));}
+    var tone=e.tone?' '+e.tone:'',k='tl-'+e.k;
+    if(e.kind==='hand')rows.push(h('div',{'class':'th fp'+tone,'data-k':k},[h('span',{'class':'hm'},[e.hm]),
+      h('span',{'class':'hav'},[h('span',{'class':'av',title:e.a},[ri(P,e.a)]),h('span',{'class':'arr'},['→']),h('span',{'class':'av',title:e.b},[ri(P,e.b)])]),
+      h('span',{'class':'htx'},[h('span',{'class':'hwho'},[e.a+' 交给 '+e.b]),h('span',{'class':'htext'},['：'+e.text])])]));
+    else if(e.kind==='say')rows.push(h('div',{'class':'ts fp'+tone,'data-k':k},[h('span',{'class':'tsh'},[h('span',{'class':'av m'},[ri(P,e.a)]),h('span',{'class':'who'},[e.a]),
+      e.tag?h('span',{'class':'tag'},[e.tag]):null,h('span',{'class':'fx'}),h('span',{'class':'hm'},[e.hm])]),h('span',{'class':'ttext'},[e.text])]));
+    else rows.push(h('div',{'class':'tp fp'+tone,'data-k':k},[h('span',{'class':'hm'},[e.hm]),h('span',{'class':'tdot'}),h('span',{'class':'ptext'},[e.text])]));});
+  return h('section',{'class':'tl','aria-label':'接力记录'},[h('div',{'class':'tlh'},[h('b',null,['接力记录']),h('span',{'class':'c'},[d.tl.length+' 条']),h('span',{'class':'fx'}),h('span',{'class':'o'},['最新在上'])]),
+    h('div',{'class':'tll'},rows.length?rows:[h('div',{'class':'empty'},['状态卡里还没有进展记录。'])])]);}
+function locView(D,d){return h('section',{'class':'fsec'},[h('div',{'class':'fsh'},[h('b',null,['文件位置'])]),
+  h('div',{'class':'loc'},[h('span',{'class':'mono',title:d.full},[d.rel]),D.mode==='live'?null:h('a',{'class':'tb',href:d.file,target:'_blank',rel:'noopener'},['打开原文件']),
+    h('button',{type:'button','class':'tb','data-act':'copy','data-path':d.full},['复制完整路径'])])]);}
+function filesView(files){return h('section',{'class':'fsec'},[h('div',{'class':'fsh'},[h('b',null,['同目录文件']),h('span',{'class':'c'},[files.length?files.length+' 个':'']),h('span',{'class':'o'},['只列出，不能打开'])]),
+  files.length?h('div',{'class':'flist'},files.map(function(f){return h('div',{'class':'frow'},[h('span',{'class':'fico'}),h('span',{'class':'ell',title:f.name},[f.name]),h('span',{'class':'fx'}),h('span',{'class':'c3'},[f.mt])]);}))
+    :h('div',{'class':'empty'},['这个任务文件夹里只有 状态.md。'])]);}
+function detailBody(S,D,P,info){var st=S.det||{},d=st.data;
+  if(D.mode!=='live'){d=(D.details||{})[S.sel];st={state:d?'ok':'gone'};}
+  var out=[h('h2',{'class':'dtitle'},[d?d.n:info.n])];
+  if(st.state==='loading'){if(st.skel)out.push(h('div',{'class':'skel'},[h('i'),h('i',{style:'width:40%'}),h('i',{style:'width:92%'}),h('i',{style:'width:84%'})]));return out;}
+  if(st.state==='gone'||st.state==='offline'){var gone=st.state==='gone';
+    out.push(h('div',{'class':'dstate'},[h('b',null,[gone?'这张状态卡已经不在了':'连接不上本地服务']),
+      h('p',null,[gone?'它可能已被删除，或任务文件夹被改名、移走。下一次检查时看板会更新。':'看板服务可能已经停止。重新启动服务后点“重试”；看板仍能看，只是不会自动刷新。']),
+      h('div',null,[gone?null:h('button',{type:'button','class':'tb','data-act':'retry'},['重试']),h('button',{type:'button','class':'tb','data-act':'close'},['关闭详情'])])]));return out;}
+  var f=d.fields||{},ask=f['等你决定'];
+  if(d.kind==='ok'&&ask&&ask!=='无'&&!d.done&&!d.fieldErr['等你决定'])out.push(h('div',{'class':'dwait'},[h('span',{'class':'t'},[h('i'),'等你决定']),h('span',{'class':'q'},[ask]),h('span',{'class':'h'},['看板只读，请在项目负责人的对话里回复。'])]));
+  if(d.stuck)out.push(h('div',{'class':'dstuck'},[h('span',{'class':'ebang'},['!']),'卡住 · '+d.stuck]));
+  if(d.errors.length){var rf=d.kind==='readfail';out.push(h('div',{'class':'derr'},[h('b',null,[h('span',{'class':'ebang'},['!']),rf?'读取失败':'格式有误 '+d.errors.length+' 处']),
+    d.errors.map(function(t){return h('span',null,[rf?t.replace(/^读取失败：/,''):t]);})]));}
+  if(d.kind==='ok'){out.push(fieldsView(P,d));out.push(tlView(P,d));}
+  if(d.kind==='raw'&&d.raw.trim())out.push(h('section',{'class':'fsec'},[h('div',{'class':'fsh'},[h('b',null,['文件原文']),h('span',{'class':'c'},['解析不出字段，按原样显示'])]),h('pre',{'class':'raw'},[d.raw])]));
+  if(D.mode==='live'&&d.kind!=='readfail')out.push(filesView(d.files||[]));
+  out.push(locView(D,d));return out;}
+function detailView(S,D,P,v){var t=P.task[S.sel],info=t||null;
+  if(!info)D.problems.forEach(function(e){if(e.k===S.sel)info=e;});
+  if(!info){var d0=(S.det&&S.det.data)||(D.details||{})[S.sel];info={p:d0?d0.p:'',n:d0?d0.n:(S.sel.split(/[\\/]/).slice(-2,-1)[0]||'')};}
+  return h('aside',{'class':'det',role:v.overlay?'dialog':'complementary','aria-modal':v.overlay?'true':null,'aria-label':'任务详情：'+info.n},[
+    h('div',{'class':'dhead'},[info.p?h('button',{type:'button','class':'dcrumb ell','data-act':'proj','data-p':info.p,title:info.p},[info.p]):null,info.p?h('span',{'class':'crsep'},['›']):null,
+      h('span',{'class':'dname ell',title:info.n},[info.n]),h('button',{type:'button','class':'dx','data-act':'close','aria-label':'关闭详情（Esc）',title:'关闭（Esc）'},[h('i'),h('i')])]),
+    h('div',{'class':'dbody','data-k':'dbody'},detailBody(S,D,P,info))]);}
+
+// 整页。v = 和数据无关的显示条件：theme、overlay（详情是否覆盖式）、check（检查状态文字）
+function view(S,D,v){var P=prep(D),body;
+  if(S.view==='overview')body=overview(S,D,P);else if(S.view==='done')body=doneView(S,D,P);else if(S.view==='errors')body=errorsView(S,D,P);else body=wallView(S,D,P);
+  var cur=S.view==='project'?S.proj:{overview:'总览',stages:'按环节',done:'已完成',errors:'格式有误'}[S.view];
+  var hide=v.overlay&&S.sel?{inert:true,'aria-hidden':'true'}:{};
+  return h('div',{id:'app','class':'app'+(S.sel?' has-sel':''),'data-view':S.view},[
+    sideView(S,D,P,v),railView(S,D,P,v),
+    h('main',{'class':'mid',inert:hide.inert,'aria-hidden':hide['aria-hidden']},[
+      h('div',{'class':'top'},[S.view==='overview'?h('span',{'class':'crcur'},['全部项目']):[h('button',{type:'button','class':'crumb','data-act':'view','data-v':'overview'},['全部项目']),h('span',{'class':'crsep'},['›']),h('span',{'class':'crcur ell',title:cur},[cur])],
+        h('span',{'class':'fx'}),h('span',{'class':'check'},[v.check])]),
+      h('div',{'class':'sc','data-k':'sc'},[narrowTop(S,D,P,v),h('div',{'class':'ct'},body)])]),
+    S.sel&&v.overlay?h('div',{'class':'scrim','data-act':'close'}):null,
+    S.sel?detailView(S,D,P,v):null]);}
+"""
+
+# 窄屏项目栏（B48 / B49 原样保留，改成对传入的 .pj-track 工作）：一行放不下时出 ‹ ›，一次翻一屏并对齐到按钮边；有内容的一侧渐隐；
+# 选中项和聚焦项自动滚入；名字被截断才出提示（鼠标悬停 0.4 秒出、移开就收；键盘聚焦时一直出）。
+PJ_JS = r"""
+function pjBar(tr){var b=document.body;var sc=tr.querySelector('.pj-sc'),aL=tr.querySelector('.pj-arr[data-dir="-1"]'),aR=tr.querySelector('.pj-arr[data-dir="1"]'),F=24;
 function upd(){var max=sc.scrollWidth-sc.clientWidth,x=sc.scrollLeft,ov=max>1,l=ov&&x>1,r=ov&&x<max-1;
 tr.classList.toggle('ov',ov);sc.classList.toggle('fl',l);sc.classList.toggle('fr',r);aL.setAttribute('aria-disabled',l?'false':'true');aR.setAttribute('aria-disabled',r?'false':'true');}
 function go(d,smooth){if(Math.abs(d)<1)return;if(smooth){sc.scrollLeft+=d;return;}sc.style.scrollBehavior='auto';sc.scrollLeft+=d;sc.style.scrollBehavior='';}
@@ -1176,8 +1265,120 @@ var r=bt.getBoundingClientRect(),w=tip.offsetWidth,x=Math.max(8,Math.min(r.left,
 tr.addEventListener('mouseover',function(e){var bt=e.target.closest('.seg');if(!bt||bt.contains(e.relatedTarget))return;clearTimeout(tt);tt=setTimeout(function(){show(bt);},400);});
 tr.addEventListener('mouseout',function(e){var bt=e.target.closest('.seg');if(bt&&!bt.contains(e.relatedTarget)){hide();kb();}});
 tr.addEventListener('focusin',function(e){var bt=e.target.closest('.seg');hide();if(bt)later();});
-tr.addEventListener('focusout',hide);document.addEventListener('keydown',function(e){if(e.key==='Escape')hide();});window.addEventListener('scroll',hide,{passive:true});}
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',pj);else pj();})();"""
+tr.addEventListener('focusout',hide);document.addEventListener('keydown',function(e){if(e.key==='Escape')hide();});window.addEventListener('scroll',hide,{passive:true});
+var last=b.getAttribute('data-project');
+return {sync:function(){upd();var k=b.getAttribute('data-project');if(k!==last){last=k;ensure(sel(),true);}}};}
+"""
+
+# 主题：默认浅色、不跟系统；手动选的存在 localStorage 的 soloco-board-theme（只存 light / dark）。
+THEME_JS = r"""
+function curTheme(){return document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light';}
+function setTheme(t){if(t!=='light'&&t!=='dark')t=curTheme()==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',t);try{localStorage.setItem('__TK__',t);}catch(e){}}
+"""
+
+# 页面脚本主体：状态、事件、详情、刷新。
+# 状态（视图、选中项目、选中卡、展开的项目、已完成范围）都在内存里；视图、项目、范围三项另存 localStorage 的 soloco-board。
+# 服务模式：前台时每 30 秒问 /fingerprint，变了才取 /data，按 key 局部更新并做 FLIP；详情开着时同时重取 /detail。
+# 页面不再整页重新加载。prefers-reduced-motion: reduce 时所有动画都不做。
+PAGE_JS = r"""(function(){
+/*@CORE@*/
+/*@PJ@*/
+/*@THEME@*/
+var D=JSON.parse(document.getElementById('board-data').textContent),LIVE=D.mode==='live',K='__KEY__';
+var app=document.getElementById('app'),body=document.body;
+var S={view:'overview',proj:null,sel:null,exp:{},range:'10',pdone:false,det:null,opener:null},checked=D.now.slice(11),seq=0,pj=null;
+var mqO=window.matchMedia('(max-width:1199.98px)'),mqN=window.matchMedia('(max-width:899.98px)'),mqR=window.matchMedia('(prefers-reduced-motion: reduce)');
+function hasProj(n){return D.projects.some(function(p){return p.name===n;});}
+try{var s=JSON.parse(localStorage.getItem(K)||'{}')||{};
+  if(s.view==='overview'||s.view==='stages'||s.view==='done')S.view=s.view;
+  if(typeof s.project==='string'&&s.project!=='全部'&&hasProj(s.project)){S.view='project';S.proj=s.project;}
+  if(s.range==='10'||s.range==='7d'||s.range==='today')S.range=s.range;}catch(e){}
+function save(){try{localStorage.setItem(K,JSON.stringify({view:S.view==='project'||S.view==='errors'?'overview':S.view,project:S.view==='project'?S.proj:'全部',range:S.range}));}catch(e){}}
+function vis(){return {theme:curTheme(),overlay:mqO.matches,check:LIVE?'每 30 秒检查一次 · 上次 '+checked:D.stamp};}
+// 局部更新时滚动位置不变：morph 只搬节点，滚动一般会留着；浏览器的滚动锚定（scroll anchoring）在卡片换列时会挪滚动条，
+// 这里先记下各滚动区和整页的位置，换完再放回去（样式里也关了 overflow-anchor）
+function render(){var keep=[].map.call(app.querySelectorAll('.sc,.dbody,.plist,.rlist,.wall,.pj-sc'),function(e){return [e,e.scrollTop,e.scrollLeft];}),wy=window.scrollY,wx=window.scrollX;
+  morph(app,view(S,D,vis()));body.setAttribute('data-project',S.view==='project'?projKey(D,S.proj):'p0');
+  keep.forEach(function(k){if(app.contains(k[0])){if(k[0].scrollTop!==k[1])k[0].scrollTop=k[1];if(k[0].scrollLeft!==k[2])k[0].scrollLeft=k[2];}});
+  if(window.scrollY!==wy||window.scrollX!==wx)window.scrollTo(wx,wy);if(pj)pj.sync();}
+function scroller(){return mqN.matches?null:app.querySelector('.sc');}
+function toTop(){var sc=scroller();if(sc)sc.scrollTop=0;[].forEach.call(app.querySelectorAll('.wall'),function(w){w.scrollLeft=0;});}  // 换视图 / 换项目：回到顶部、卡片墙回到最左
+function go(v){S.view=v;if(v!=='project')S.proj=null;save();render();toTop();}
+function pick(p){if(!p){S.proj=null;if(S.view==='project')S.view='overview';}else{S.view='project';S.proj=p;}save();render();toTop();}
+function fixState(){if(S.view==='project'&&!hasProj(S.proj)){S.view='overview';S.proj=null;}}
+// FLIP：fn 前后量 .fp[data-k] 的位置和 [data-num] 的数字
+function flip(fn){if(mqR.matches||!app.animate){fn();return;}var R={},N={},els=app.querySelectorAll('.fp[data-k]'),i,r,k,el;
+  for(i=0;i<els.length;i++){r=els[i].getBoundingClientRect();if(r.width||r.height)R[els[i].getAttribute('data-k')]=r;}
+  els=app.querySelectorAll('[data-num]');for(i=0;i<els.length;i++)N[els[i].getAttribute('data-num')]=els[i].textContent;
+  fn();
+  els=app.querySelectorAll('.fp[data-k]');
+  for(i=0;i<els.length;i++){el=els[i];k=el.getAttribute('data-k');r=el.getBoundingClientRect();if(!r.width&&!r.height)continue;
+    if(R[k]){var dx=R[k].left-r.left,dy=R[k].top-r.top;if(Math.abs(dx)+Math.abs(dy)>1)el.animate([{transform:'translate('+dx+'px,'+dy+'px)'},{transform:'none'}],{duration:280,easing:'cubic-bezier(.2,.8,.2,1)'});}
+    else el.animate([{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'none'}],{duration:240,easing:'ease-out'});}
+  els=app.querySelectorAll('[data-num]');for(i=0;i<els.length;i++){el=els[i];k=el.getAttribute('data-num');
+    if(k in N&&N[k]!==el.textContent)el.animate([{opacity:.3,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:200,easing:'ease-out'});}}
+function urlCard(){try{return new URLSearchParams(location.search).get('card');}catch(e){return null;}}
+function dropUrlCard(){try{var q=new URLSearchParams(location.search);if(!q.has('card'))return;q.delete('card');q=q.toString();
+  history.replaceState(history.state,'',location.pathname+(q?'?'+q:'')+location.hash);}catch(e){}}
+function loadDetail(path,refresh){if(!LIVE)return;var my=++seq;
+  if(!refresh){S.det={path:path,state:'loading'};setTimeout(function(){if(my===seq&&S.det&&S.det.state==='loading'){S.det.skel=true;render();}},150);}
+  fetch('/detail?path='+encodeURIComponent(path),{cache:'no-store'}).then(function(r){if(r.status===404)return null;if(!r.ok)throw new Error(String(r.status));return r.json();})
+  .then(function(d){if(my!==seq||S.sel!==path)return;var nd=d?{path:path,state:'ok',data:d}:{path:path,state:'gone'};
+    if(refresh)flip(function(){S.det=nd;render();});else{S.det=nd;render();}})
+  .catch(function(){if(my!==seq||S.sel!==path)return;if(!refresh){S.det={path:path,state:'offline'};render();}});}
+function byKey(k){if(!k)return null;var els=app.querySelectorAll('[data-k]');for(var i=0;i<els.length;i++)if(els[i].getAttribute('data-k')===k)return els[i];return null;}
+function shown(el){return !!(el&&el.getClientRects().length);}
+function open(path,el,restore){var was=S.sel;if(urlCard()!==path)dropUrlCard();S.sel=path;S.opener=el?el.getAttribute('data-k'):null;
+  if(was!==path)loadDetail(path,false);render();
+  var det=app.querySelector('.det'),db=app.querySelector('.dbody'),ov=mqO.matches,rm=mqR.matches||restore;
+  if(was!==path&&db)db.scrollTop=0;
+  if(!rm&&det&&det.animate){if(!was)det.animate(ov?[{transform:'translateX(24px)',opacity:0},{transform:'none',opacity:1}]:[{opacity:0},{opacity:1}],{duration:ov?220:150,easing:'cubic-bezier(.2,.8,.2,1)'});
+    else if(was!==path&&db)db.animate([{opacity:.35},{opacity:1}],{duration:150,easing:'ease-out'});}
+  if(ov){var x=app.querySelector('.dx');if(x)x.focus({preventScroll:true});}
+  else{var c=byKey('card-'+path);if(shown(c)){var col=c.closest('.col');(col||c).scrollIntoView({block:'nearest',inline:'nearest',behavior:mqR.matches?'auto':'smooth'});}}}
+function close(){if(!S.sel)return;var path=S.sel,det=app.querySelector('.det'),inP=det&&det.contains(document.activeElement),ov=mqO.matches;
+  S.sel=null;S.det=null;seq++;dropUrlCard();render();
+  if(!(inP||ov))return;var o=byKey(S.opener);
+  if(!shown(o)){o=null;var as=app.querySelectorAll('[data-path]');for(var i=0;i<as.length;i++)if(as[i].tagName==='A'&&as[i].getAttribute('data-path')===path&&shown(as[i])){o=as[i];break;}}
+  if(!o){o=app.querySelector('.ct');if(o)o.setAttribute('tabindex','-1');}
+  if(o){var y=window.scrollY,sc=scroller(),t=sc?sc.scrollTop:0;try{o.focus({preventScroll:true});}catch(e){o.focus();}
+    if(window.scrollY!==y)window.scrollTo(window.scrollX,y);if(sc&&sc.scrollTop!==t)sc.scrollTop=t;}}
+function jump(to){var el=app.querySelector('#sec-'+to);if(!el)return;var sc=scroller(),b=mqR.matches?'auto':'smooth';
+  if(sc)sc.scrollTo({top:el.getBoundingClientRect().top-sc.getBoundingClientRect().top+sc.scrollTop-16,behavior:b});
+  else window.scrollTo({top:el.getBoundingClientRect().top+window.pageYOffset-12,behavior:b});
+  try{el.focus({preventScroll:true});}catch(e){}}
+function copy(btn){var full=btn.getAttribute('data-path');function done(t){btn.textContent=t;setTimeout(function(){btn.textContent='复制完整路径';},1500);}
+  try{navigator.clipboard.writeText(full).then(function(){done('已复制 ✓');},function(){done('复制不了，请手动选取');});}catch(e){done('复制不了，请手动选取');}}
+document.addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('[data-act]');if(!t||!app.contains(t))return;var act=t.getAttribute('data-act');
+  if(act==='open'){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();open(t.getAttribute('data-path'),t);return;}
+  if(t.disabled)return;
+  if(act==='view')go(t.getAttribute('data-v'));
+  else if(act==='proj')pick(t.getAttribute('data-p'));
+  else if(act==='exp'){var p=t.getAttribute('data-p');S.exp[p]=!S.exp[p];render();}
+  else if(act==='close')close();
+  else if(act==='theme'){setTheme(t.getAttribute('data-t'));render();}
+  else if(act==='range'){S.range=t.getAttribute('data-r');save();render();}
+  else if(act==='pdone'){S.pdone=!S.pdone;render();if(S.pdone){var ps=app.querySelector('#sec-pdone');if(ps)ps.scrollIntoView({block:'nearest',behavior:mqR.matches?'auto':'smooth'});}}
+  else if(act==='jump')jump(t.getAttribute('data-to'));
+  else if(act==='retry'&&S.sel){loadDetail(S.sel,false);render();}
+  else if(act==='copy')copy(t);});
+document.addEventListener('keydown',function(e){if(e.key!=='Escape'||!S.sel)return;e.preventDefault();close();});
+function onMq(){render();}
+[mqO,mqN].forEach(function(m){if(m.addEventListener)m.addEventListener('change',onMq);else if(m.addListener)m.addListener(onMq);});
+render();
+var tr=app.querySelector('.pj-track');if(tr)pj=pjBar(tr);
+var want=urlCard();if(want)open(want,null,true);
+if(location.hash)try{history.replaceState(history.state,'',location.pathname+location.search);}catch(e){}
+if(LIVE){var busy=false,last=Date.now();
+  function hhmm(){var d=new Date();return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);}
+  function update(nd){flip(function(){D=nd;fixState();render();});if(S.sel)loadDetail(S.sel,true);}
+  function check(){if(document.hidden||busy)return;busy=true;
+    fetch('/fingerprint',{cache:'no-store'}).then(function(r){return r.ok?r.text():null;}).then(function(t){t=t&&t.trim();checked=hhmm();
+      if(t&&(t!==D.fp||Date.now()-last>600000))return fetch('/data',{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(nd){if(nd){last=Date.now();update(nd);}});
+      render();}).then(function(){busy=false;},function(){busy=false;});}
+  setInterval(check,__POLL__);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)check();});}
+})();"""
 
 
 def read_card_safe(path: Path, source: str = "") -> Card:
