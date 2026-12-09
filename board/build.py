@@ -1126,6 +1126,7 @@ THEME_BUTTON = (
 # 宽屏（≥ 900）页头 sticky、top 为负，只留项目行固定在顶上（B46）；跳转时让出固定栏的可见高度（页头总高 + 负 top）再加 12px，
 # 实时量，项目行换行变高也对；窄屏页头不是 sticky，偏移为 0。
 # 项目栏（B48）：一行放不下时出 ‹ ›，一次翻一屏并对齐到按钮边；有内容的一侧渐隐；选中项和聚焦项自动滚入；名字被截断才出提示。
+# 提示（B49）：鼠标悬停 0.4 秒出、移开就收，点击带来的焦点不算；只有键盘聚焦（:focus-visible）时聚焦期间一直出，鼠标从别的按钮移开后回到聚焦按钮的提示。
 # 本脚本在 <body> 开头运行、页头还没生成，项目栏部分等 DOMContentLoaded 再跑。平滑滚动交给 CSS（.pj-sc 只在
 # prefers-reduced-motion:no-preference 时 scroll-behavior:smooth），脚本里不用 matchMedia；瞬间跳时临时改成 auto。
 SCRIPT = """(function(){var b=document.body,K='__KEY__',M=__MAP__,N={};for(var k in M)N[M[k]]=k;
@@ -1159,7 +1160,8 @@ function page(dir){var s=sc.getBoundingClientRect(),it=[].slice.call(sc.children
 if(dir>0){for(k=0;k<it.length;k++){e=it[k].getBoundingClientRect();if(e.right>s.right-F+.5&&e.left>s.left+F+1){go(e.left-(s.left+F),true);return;}}}
 else{for(k=it.length-1;k>=0;k--){e=it[k].getBoundingClientRect();if(e.left<s.left+F-.5&&e.right<s.right-F-1){go(e.width>s.width-2*F?e.left-(s.left+F):e.right-(s.right-F),true);return;}}}
 go(dir*(sc.clientWidth-2*F),true);}
-var raf=0,ft=0;function later(){clearTimeout(ft);ft=setTimeout(function(){var a=document.activeElement;if(a&&tr.contains(a)&&a.classList.contains('seg')&&a.matches(':focus-visible'))show(a);},150);}
+var raf=0,ft=0;function kb(){var a=document.activeElement;if(a&&tr.contains(a)&&a.classList.contains('seg')&&a.matches(':focus-visible'))show(a);}
+function later(){clearTimeout(ft);ft=setTimeout(kb,150);}
 sc.addEventListener('scroll',function(){hide();later();if(!raf)raf=requestAnimationFrame(function(){raf=0;upd();});},{passive:true});
 if(window.ResizeObserver)new ResizeObserver(upd).observe(sc);else window.addEventListener('resize',upd);
 tr.addEventListener('click',function(e){var a=e.target.closest('.pj-arr');if(a){if(a.getAttribute('aria-disabled')!=='true')page(+a.getAttribute('data-dir'));return;}
@@ -1172,7 +1174,7 @@ function hide(){clearTimeout(tt);tip.hidden=true;}
 function show(bt){var n=bt.querySelector('.pj-n');if(!n||n.scrollWidth<=n.clientWidth)return;tip.textContent=n.textContent;tip.hidden=false;
 var r=bt.getBoundingClientRect(),w=tip.offsetWidth,x=Math.max(8,Math.min(r.left,document.documentElement.clientWidth-w-8));tip.style.left=x+'px';tip.style.top=(r.bottom+6)+'px';}
 tr.addEventListener('mouseover',function(e){var bt=e.target.closest('.seg');if(!bt||bt.contains(e.relatedTarget))return;clearTimeout(tt);tt=setTimeout(function(){show(bt);},400);});
-tr.addEventListener('mouseout',function(e){var bt=e.target.closest('.seg');if(bt&&!bt.contains(e.relatedTarget)&&document.activeElement!==bt)hide();});
+tr.addEventListener('mouseout',function(e){var bt=e.target.closest('.seg');if(bt&&!bt.contains(e.relatedTarget)){hide();kb();}});
 tr.addEventListener('focusin',function(e){var bt=e.target.closest('.seg');hide();if(bt)later();});
 tr.addEventListener('focusout',hide);document.addEventListener('keydown',function(e){if(e.key==='Escape')hide();});window.addEventListener('scroll',hide,{passive:true});}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',pj);else pj();})();"""

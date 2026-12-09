@@ -833,7 +833,7 @@ sc.querySelector=function(q){var m=/data-k="([^"]+)"/.exec(q);return sc.children
 WIDTHS.forEach(function(w,i){var off=3;for(var j=0;j<i;j++)off+=WIDTHS[j]+2;
   var n={scrollWidth:NAMEW[i],clientWidth:Math.min(NAMEW[i],w-30),textContent:'名'+i};
   var it={_k:'p'+(i+1),classList:{contains:function(k){return k==='seg';}},getAttribute:function(k){return k==='data-k'?this._k:null;},
-    closest:function(q){return q==='.seg'?it:null;},contains:function(e){return e===it;},matches:function(){return true;},
+    closest:function(q){return q==='.seg'?it:null;},contains:function(e){return e===it;},matches:function(q){return q===':focus-visible'?FV:true;},
     querySelector:function(){return n;},getBoundingClientRect:function(){var l=SL+off-sc._x;return {left:l,right:l+w,width:w,top:0,bottom:24};}};
   sc.children.push(it);});
 function arr(d){var a={'data-dir':String(d)};return {getAttribute:function(k){return a[k];},setAttribute:function(k,v){a[k]=v;},
@@ -855,12 +855,28 @@ function st(){var v=sc.children.filter(function(c){var r=c.getBoundingClientRect
     l:aL.getAttribute('aria-disabled'),r:aR.getAttribute('aria-disabled'),vis:v,
     first:sc.children.map(function(c){return c.getBoundingClientRect().left-SL;}).filter(function(x){return x>=0;})[0]};}
 function click(a){fire(L.tr,'click',{target:a});fire(L.sc,'scroll',{});return st();}
+var FV=MODE!=='mouse';
 var out={load:st(),loadLog:log.slice(),right:[],left:[]};
 for(var i=0;i<30&&aR.getAttribute('aria-disabled')!=='true';i++)out.right.push(click(aR));
 for(i=0;i<30&&aL.getAttribute('aria-disabled')!=='true';i++)out.left.push(click(aL));
-var it=sc.children[FOCUS];document.activeElement=it;fire(L.sc,'focusin',{target:it});fire(L.tr,'focusin',{target:it});fire(L.sc,'scroll',{});
-out.focus=st();
-setTimeout(function(){out.tip={hidden:tip.hidden,text:tip.textContent||''};console.log(JSON.stringify(out));},300);
+var it=sc.children[FOCUS],other=sc.children[FOCUS+1];
+function tp(){return {hidden:tip.hidden,text:tip.textContent||''};}
+function over(b,from){fire(L.tr,'mouseover',{target:b,relatedTarget:from||null});}
+function leave(b,to){fire(L.tr,'mouseout',{target:b,relatedTarget:to||null});}
+function steps(a,done){if(!a.length)return done();var s=a.shift();s[0]();setTimeout(function(){steps(a,done);},s[1]);}
+if(MODE==='mouse'){
+  // 鼠标：悬停出提示，点击（按钮得焦点但不是 :focus-visible），移开再悬停再移开，提示必须收掉
+  tip.hidden=true;out.m=[];
+  steps([[function(){over(it);},450],[function(){out.m.push(tp());document.activeElement=it;fire(L.sc,'focusin',{target:it});fire(L.tr,'focusin',{target:it});fire(L.tr,'click',{target:it});},250],
+    [function(){out.m.push(tp());leave(it);},50],[function(){out.m.push(tp());over(it);},450],[function(){out.m.push(tp());leave(it);},250],
+    [function(){out.m.push(tp());},0]],function(){console.log(JSON.stringify(out));});
+}else{
+  document.activeElement=it;fire(L.sc,'focusin',{target:it});fire(L.tr,'focusin',{target:it});fire(L.sc,'scroll',{});
+  out.focus=st();
+  // 键盘聚焦期间鼠标从别的按钮上经过再移开：回到聚焦按钮的提示
+  steps([[function(){},300],[function(){out.tip=tp();over(other);},450],[function(){out.over=tp();leave(other);},50],[function(){out.after=tp();},0]],
+    function(){console.log(JSON.stringify(out));});
+}
 """
 
 
@@ -911,14 +927,14 @@ class ProjectBarTest(Base):
         body = out.split("<body", 1)[1]
         self.assertLess(body.index("<script>"), body.index("<header"))
 
-    def run_js(self, widths, view, sel="p0", focus=0, namew=None) -> dict:
+    def run_js(self, widths, view, sel="p0", focus=0, namew=None, mode="") -> dict:
         node = shutil.which("node")
         if not node:
             self.skipTest("本机没有 node，跳过页面脚本测试")
         script = build.SCRIPT.replace("__MAP__", '{"全部":"p0"}').replace("__KEY__", "k").replace("__TK__", build.THEME_KEY)
         namew = namew or [40] * len(widths)
         code = (f"var SCRIPT={json.dumps(script)},WIDTHS={json.dumps(widths)},VIEW={view},SEL={json.dumps(sel)},"
-                f"FOCUS={focus},NAMEW={json.dumps(namew)};" + PJ_HARNESS)
+                f"FOCUS={focus},NAMEW={json.dumps(namew)},MODE={json.dumps(mode)};" + PJ_HARNESS)
         r = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
@@ -969,6 +985,23 @@ class ProjectBarTest(Base):
         self.assertEqual(out["tip"], {"hidden": False, "text": "名10"})
         out = self.run_js([100] * 18, 600, focus=10)
         self.assertTrue(out["tip"]["hidden"])  # 名字没截断：不出提示
+
+    def test_keyboard_focus_tip_survives_mouse_passing(self):
+        # B49：Tab 聚焦（:focus-visible）出提示；鼠标经过别的截断按钮时换成它的，移开后回到聚焦按钮
+        out = self.run_js([100] * 18, 600, focus=10, namew=[40] * 10 + [200, 200] + [40] * 6)
+        self.assertEqual(out["tip"], {"hidden": False, "text": "名10"})
+        self.assertEqual(out["over"], {"hidden": False, "text": "名11"})
+        self.assertEqual(out["after"], {"hidden": False, "text": "名10"})
+
+    def test_mouse_click_then_leave_hides_tip(self):
+        # B49：鼠标点过（按钮有焦点但不是 :focus-visible）后，悬停再移开，提示必须消失
+        out = self.run_js([100] * 18, 600, focus=10, namew=[40] * 10 + [200] + [40] * 7, mode="mouse")
+        hover, clicked, left, rehover, final = out["m"]
+        self.assertEqual(hover, {"hidden": False, "text": "名10"})  # 悬停 0.4 秒出
+        self.assertTrue(clicked["hidden"])  # 点击得焦点：不当作键盘聚焦
+        self.assertTrue(left["hidden"])
+        self.assertEqual(rehover, {"hidden": False, "text": "名10"})
+        self.assertTrue(final["hidden"])  # 原来这里一直挂着
 
 
 THEME_HARNESS = r"""
