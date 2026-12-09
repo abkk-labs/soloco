@@ -603,11 +603,13 @@ class StaticUnchangedTest(unittest.TestCase):
         self.assertEqual(out.count("<link"), 1)  # 只有图标这一个 link，不引用外部样式
         self.assertIsNone(re.search(r"https?://", out))  # SVG 的 xmlns 已百分号编码
         svg = unquote(build.FAVICON_LINK.split("data:image/svg+xml,", 1)[1].split('"', 1)[0])
-        self.assertIn('fill="#ff9500"', svg)  # 与页面 LOGO 同色：橙块、白块、深灰渐变
-        self.assertIn('fill="#ffffff" fill-opacity=".7"', svg)
-        self.assertIn("#3a3a3c", svg)
-        self.assertIn("#1d1d1f", svg)
-        self.assertEqual(svg.count("<rect"), 9)  # 底 + 8 个方块
+        # 定稿方案 C（B43）：深色圆角底、左上橙点、6 白点、2 灰点，与页面 LOGO 同色
+        self.assertIn('<rect width="100" height="100" rx="22" fill="#161618"/>', svg)
+        self.assertEqual(svg.count('fill="#ff9500"'), 1)
+        self.assertEqual(svg.count('fill="#ffffff"'), 6)
+        self.assertEqual(svg.count('fill="#5c5c60"'), 2)
+        self.assertEqual(svg.count("<rect"), 1)
+        self.assertEqual(svg.count("<circle"), 9)
 
 
 class FaviconLiveTest(ServeBase):

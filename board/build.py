@@ -342,26 +342,28 @@ SEG_TRACK = "display:inline-flex;padding:2px;border-radius:7px;background:var(--
 SEG_BTN = "appearance:none;border:0;height:22px;border-radius:5px;font:inherit;font-size:12px;font-weight:500;"
 PROJ_SQ16 = "width:16px;height:16px;border-radius:4px;background:var(--chip);color:var(--fg2);font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none;"
 
+# 页头图标（B43 换成定稿方案 C）：深色圆角底、3×3 圆点、左上橙点，图形照 board/设计稿/icon/favicon.svg（设计稿不进仓库）。
+# 颜色都走主题变量（logo-*），两套主题取值相同，只有描边 --logo-ring 不同：浅色不描边，深色加一圈淡白边，
+# 免得深色底板和深色页头连成一片（做法同官网页头 .ring）。
 LOGO = (
-    '<span style="width:28px;height:28px;border-radius:7px;background:linear-gradient(var(--logo1),var(--logo2));display:flex;flex:none;box-shadow:0 1px 2px rgba(0,0,0,.2);">'
-    '<svg viewBox="0 0 100 100" width="28" height="28"><rect x="12" y="32" width="16" height="16" rx="3.5" style="fill:var(--orange)"></rect>'
-    '<g fill="#ffffff" fill-opacity=".7"><rect x="32" y="32" width="16" height="16" rx="3.5"></rect><rect x="52" y="32" width="16" height="16" rx="3.5"></rect>'
-    '<rect x="72" y="32" width="16" height="16" rx="3.5"></rect><rect x="12" y="52" width="16" height="16" rx="3.5"></rect>'
-    '<rect x="32" y="52" width="16" height="16" rx="3.5"></rect><rect x="52" y="52" width="16" height="16" rx="3.5"></rect>'
-    '<rect x="72" y="52" width="16" height="16" rx="3.5"></rect></g></svg></span>'
+    '<svg viewBox="0 0 100 100" width="28" height="28" aria-hidden="true" focusable="false" style="display:block;flex:none;">'
+    '<rect width="100" height="100" rx="22" style="fill:var(--logo-bg)"></rect>'
+    '<rect x="1.5" y="1.5" width="97" height="97" rx="20.5" style="fill:none;stroke:var(--logo-ring);stroke-width:3"></rect>'
+    '<circle cx="28" cy="28" r="7.5" style="fill:var(--logo-org)"></circle>'
+    '<g style="fill:var(--logo-dot)"><circle cx="50" cy="28" r="7.5"></circle><circle cx="72" cy="28" r="7.5"></circle>'
+    '<circle cx="28" cy="50" r="7.5"></circle><circle cx="72" cy="50" r="7.5"></circle>'
+    '<circle cx="28" cy="72" r="7.5"></circle><circle cx="50" cy="72" r="7.5"></circle></g>'
+    '<g style="fill:var(--logo-dim)"><circle cx="50" cy="50" r="7.5"></circle><circle cx="72" cy="72" r="7.5"></circle></g></svg>'
 )
 
-# 标签页图标：和上面 LOGO 同色同形（深灰渐变圆角底 + 1 橙 7 白方块），内联 SVG 的 data URI，不引用外部文件。
-# 圆角按 7/28 换算到 100 单位；不画阴影（16px 图标里看不见）。
+# 标签页图标：和上面 LOGO 同形同色，原样用定稿 SVG（不描边），内联成 data URI，不引用外部文件。
 FAVICON_SVG = (
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
-    '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a3c"/><stop offset="1" stop-color="#1d1d1f"/></linearGradient></defs>'
-    '<rect width="100" height="100" rx="25" fill="url(#g)"/>'
-    '<rect x="12" y="32" width="16" height="16" rx="3.5" fill="#ff9500"/>'
-    '<g fill="#ffffff" fill-opacity=".7"><rect x="32" y="32" width="16" height="16" rx="3.5"/><rect x="52" y="32" width="16" height="16" rx="3.5"/>'
-    '<rect x="72" y="32" width="16" height="16" rx="3.5"/><rect x="12" y="52" width="16" height="16" rx="3.5"/>'
-    '<rect x="32" y="52" width="16" height="16" rx="3.5"/><rect x="52" y="52" width="16" height="16" rx="3.5"/>'
-    '<rect x="72" y="52" width="16" height="16" rx="3.5"/></g></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#161618"/>'
+    '<circle cx="28" cy="28" r="7.5" fill="#ff9500"/><circle cx="50" cy="28" r="7.5" fill="#ffffff"/>'
+    '<circle cx="72" cy="28" r="7.5" fill="#ffffff"/><circle cx="28" cy="50" r="7.5" fill="#ffffff"/>'
+    '<circle cx="50" cy="50" r="7.5" fill="#5c5c60"/><circle cx="72" cy="50" r="7.5" fill="#ffffff"/>'
+    '<circle cx="28" cy="72" r="7.5" fill="#ffffff"/><circle cx="50" cy="72" r="7.5" fill="#ffffff"/>'
+    '<circle cx="72" cy="72" r="7.5" fill="#5c5c60"/></svg>'
 )
 FAVICON_LINK = f'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{quote(FAVICON_SVG, safe="")}">'
 
@@ -1068,7 +1070,8 @@ THEME_LIGHT = {
     "mute": "#c7c7cc", "off": "#d1d1d6", "other": "#636366", "card": "#ffffff",
     "inv-bg": "#1d1d1f", "inv-fg": "#ffffff", "chip": "#e5e5ea", "lane": "#ebebef", "track": "#d8d8dd",
     "sep": "#f2f2f5", "line": "#dcdce1", "hover": "#fafafc", "header": "rgba(246,246,248,.94)",
-    "seg-track": "rgba(118,118,128,.12)", "logo1": "#3a3a3c", "logo2": "#1d1d1f",
+    "seg-track": "rgba(118,118,128,.12)",
+    "logo-bg": "#161618", "logo-dot": "#ffffff", "logo-dim": "#5c5c60", "logo-org": "#ff9500", "logo-ring": "rgba(255,255,255,0)",
     "orange": "#ff9500", "red": "#ff3b30", "green": "#28cd41", "blue": "#007aff", "blue-t": "#0062cc",
     "blue-a": "rgba(0,122,255,.08)", "focus": "rgba(0,122,255,.35)",
     "red-t": "#d70015", "red-h": "#b0000f", "org-t": "#c45a00", "org-h": "#a14a00",
@@ -1086,7 +1089,8 @@ THEME_DARK = {
     "mute": "#545458", "off": "#48484a", "other": "#aeaeb2", "card": "#2c2c2e",
     "inv-bg": "#f5f5f7", "inv-fg": "#1c1c1e", "chip": "#3a3a3c", "lane": "#242426", "track": "#3a3a3c",
     "sep": "#38383a", "line": "#3a3a3c", "hover": "#323235", "header": "rgba(36,36,38,.94)",
-    "seg-track": "rgba(118,118,128,.24)", "logo1": "#48484a", "logo2": "#2c2c2e",
+    "seg-track": "rgba(118,118,128,.24)",
+    "logo-bg": "#161618", "logo-dot": "#ffffff", "logo-dim": "#5c5c60", "logo-org": "#ff9500", "logo-ring": "rgba(255,255,255,.22)",
     "orange": "#ff9f0a", "red": "#ff453a", "green": "#32d74b", "blue": "#0a84ff", "blue-t": "#409cff",
     "blue-a": "rgba(10,132,255,.16)", "focus": "rgba(10,132,255,.5)",
     "red-t": "#ff6961", "red-h": "#ff6961", "org-t": "#ffb340", "org-h": "#ffb340",

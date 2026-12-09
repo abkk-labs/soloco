@@ -75,7 +75,7 @@ code { font-family: var(--mono); }
 
 /* 字标 */
 .wordmark { display: block; }
-.wordmark .ring { stroke-opacity: var(--logoRing); }
+.wordmark .ring { stroke-opacity: var(--logoRing); } /* 页头、页脚字标共用：深色下给深色底板描一圈淡白边（B43 页脚也加上） */
 .wordmark .letters { stroke: var(--ink); }
 
 /* ---------- 顶栏 ---------- */

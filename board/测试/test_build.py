@@ -893,12 +893,27 @@ class ThemeTest(Base):
         self.assertEqual(used - set(build.THEME_LIGHT), set())
 
     def test_no_hardcoded_colors_left(self):
-        # 主题变量以外只允许：彩色图标上的白字、LOGO 白块、#8e8e93（深浅稿同色）、LOGO 阴影
+        # 主题变量以外只允许：彩色图标上的白字、#8e8e93（深浅稿同色）；页头图标的颜色全走 --logo-*（B43）
         out = self.render([self.card("a", 状态="等你决定", 等你决定="x"), self.card("b", 返工次数="3"), self.card("c", 状态="已完成")],
                           missing=[build.Missing("Birch", "/nope")])
         body = out.split("</head>", 1)[1]
         self.assertEqual(set(re.findall(r"#[0-9a-fA-F]{6}\b", body)), {"#ffffff", "#8e8e93"})
-        self.assertEqual(set(re.findall(r"rgba\([^)]*\)", body)), {"rgba(0,0,0,.2)"})
+        self.assertEqual(set(re.findall(r"rgba\([^)]*\)", body)), set())
+
+    def test_logo_new_icon_uses_theme_vars(self):
+        # B43：页头图标换成定稿方案 C（深色圆角底、3×3 圆点、左上橙点），颜色只用变量
+        self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", build.LOGO))
+        self.assertEqual(build.LOGO.count("<circle"), 9)
+        self.assertEqual(set(re.findall(r"var\(--([a-z0-9-]+)\)", build.LOGO)),
+                         {"logo-bg", "logo-ring", "logo-org", "logo-dot", "logo-dim"})
+        out = self.render([self.card("a")])
+        self.assertEqual(out.count(build.LOGO), 1)
+        for k in ("logo-bg", "logo-dot", "logo-dim", "logo-org"):  # 图形本身两套主题同色，和标签页图标一致
+            self.assertEqual(build.THEME_LIGHT[k], build.THEME_DARK[k])
+            self.assertIn(f'fill="{build.THEME_LIGHT[k]}"', build.FAVICON_SVG)
+        # 只有描边不同：浅色不描边，深色有一圈看得见的淡白边，底板不和深色页头连成一片
+        self.assertEqual(build.THEME_LIGHT["logo-ring"], "rgba(255,255,255,0)")
+        self.assertEqual(build.THEME_DARK["logo-ring"], "rgba(255,255,255,.22)")
 
     def test_head_script_sets_theme_before_body(self):
         out = self.render([self.card("a")])
