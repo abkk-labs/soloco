@@ -362,6 +362,89 @@ class ProjectOrderTest(Base):
         self.assertEqual(titles, ["Birch", "Summit"])
 
 
+class DoneByProjectTest(Base):
+    """B38：页头的项目筛选也管“已完成”区——选中项目后三个时间范围的行和计数都只算该项目。"""
+
+    def done_cards(self):
+        cards = []
+        # Meadow：12 条（超过 10 条才出现“显示最近 10 条，共 N 条”），今天 2 条、7 天内 5 条
+        times = ["2026-12-07 09:00", "2026-12-07 08:00"] + [f"2026-12-0{d} 10:00" for d in (6, 5, 3)] + [f"2026-11-2{d} 10:00" for d in range(7)]
+        for i, u in enumerate(times):
+            cards.append(self.card(f"m{i}", 任务=f"Meadow完成{i:02d}", 状态="已完成", 更新时间=u))
+        # Birch：3 条，今天 1 条、7 天内 2 条
+        for i, u in enumerate(("2026-12-07 12:00", "2026-12-04 10:00", "2026-11-01 10:00")):
+            cards.append(self.card(f"b{i}", 项目="Birch", 任务=f"Birch完成{i:02d}", 状态="已完成", 更新时间=u))
+        cards.append(self.card("open", 任务="还在做"))
+        return cards
+
+    def done_section(self, out, key):
+        main = out.split(f'<main class="pv r-main" data-p="{key}"', 1)[1].split("</main>", 1)[0]
+        return main.split(f'id="{key}-done"', 1)[1].split("</section>", 1)[0]
+
+    def rows(self, section, r):
+        block = section.split(f'<div class="rg" data-r="{r}" style="display:contents;">', 1)[1].split('<div class="rg"', 1)[0]
+        return re.findall(r'<span title="([^"]*完成\d\d)"', block)
+
+    def notes(self, section):
+        return dict(re.findall(r'<span class="rg" data-r="(\w+)">([^<]*)</span>', section))
+
+    def render2(self):
+        config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)}]}
+        out = self.render(self.done_cards(), config)
+        keys = dict(re.findall(r'data-set="project" data-k="(p\d+)" title="([^"]*)"', out))
+        self.assertEqual(keys, {"p0": "全部", "p1": "Birch", "p2": "Meadow"})
+        return out
+
+    def test_filtered_rows_each_range(self):
+        out = self.render2()
+        want = {
+            "p1": {"10": 3, "7d": 2, "today": 1},
+            "p2": {"10": 10, "7d": 5, "today": 2},
+            "p0": {"10": 10, "7d": 7, "today": 3},
+        }
+        for key, ranges in want.items():
+            sec = self.done_section(out, key)
+            for r, n in ranges.items():
+                with self.subTest(key=key, r=r):
+                    got = self.rows(sec, r)
+                    self.assertEqual(len(got), n)
+                    if key == "p1":
+                        self.assertTrue(all(t.startswith("Birch") for t in got))
+                    if key == "p2":
+                        self.assertTrue(all(t.startswith("Meadow") for t in got))
+        # “全部”的最近 10 条是两个项目按时间混排
+        self.assertEqual(self.rows(self.done_section(out, "p0"), "10")[:3], ["Birch完成00", "Meadow完成00", "Meadow完成01"])
+
+    def test_filtered_counts(self):
+        out = self.render2()
+        self.assertEqual(self.notes(self.done_section(out, "p0")), {"10": "显示最近 10 条，共 15 条", "7d": "最近 7 天 7 条", "today": "今天 3 条"})
+        self.assertEqual(self.notes(self.done_section(out, "p2")), {"10": "显示最近 10 条，共 12 条", "7d": "最近 7 天 5 条", "today": "今天 2 条"})
+        self.assertEqual(self.notes(self.done_section(out, "p1")), {"10": "按完成时间倒序", "7d": "最近 7 天 2 条", "today": "今天 1 条"})
+        # 统计格和区头数字也是筛选后的数
+        for key, n in (("p0", 15), ("p1", 3), ("p2", 12)):
+            main = out.split(f'<main class="pv r-main" data-p="{key}"', 1)[1]
+            self.assertRegex(main, rf'已完成</span><span style="font-size:28px[^>]*>{n}</span>')
+
+    def test_empty_range_after_filter(self):
+        # Birch 只有一条很久以前完成的：选 Birch 时“今天”“最近 7 天”给空提示，不借别的项目的行
+        config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}, {"name": "Birch", "path": str(self.root)}]}
+        cards = [self.card("m", 任务="Meadow完成00", 状态="已完成", 更新时间="2026-12-07 09:00"),
+                 self.card("b", 项目="Birch", 任务="Birch完成00", 状态="已完成", 更新时间="2026-10-01 10:00")]
+        sec = self.done_section(self.render(cards, config), "p1")
+        self.assertEqual(self.rows(sec, "10"), ["Birch完成00"])
+        self.assertEqual(self.rows(sec, "7d"), [])
+        self.assertEqual(self.rows(sec, "today"), [])
+        self.assertIn("最近 7 天没有完成的任务。", sec)
+        self.assertIn("今天还没有完成的任务。", sec)
+
+    def test_choice_stored_by_project_name(self):
+        # 选择按项目名存，刷新后项目顺序变了（加了新项目）也还原到同一个项目
+        out = self.render2()
+        self.assertIn('"Birch": "p1"', out)
+        self.assertIn("project:N[b.getAttribute('data-project')]", out)
+        self.assertIn("b.setAttribute('data-project',M[s.project])", out)
+
+
 class ArgsTest(unittest.TestCase):
     def test_defaults(self):
         a = build.parse_args([])

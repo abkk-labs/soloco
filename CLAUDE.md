@@ -156,7 +156,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/卸载.ps1  
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 170 个测试（`test_build.py` 66 个、`test_serve.py` 50 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 7 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应，`plugin.json` 有 `version` 且等于 `更新记录.md` 最上面的版本号；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 12 个——解析进展记录时间 6 个、页内跳转 4 个、主题切换 2 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 174 个测试（`test_build.py` 70 个、`test_serve.py` 50 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 7 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应，`plugin.json` 有 `version` 且等于 `更新记录.md` 最上面的版本号；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；要用 node 跑页面代码的 12 个——解析进展记录时间 6 个、页内跳转 4 个、主题切换 2 个——本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded,mixed}/`（`mixed` 同时有开发和运营卡，B34），不要手改，改了生成脚本就重新生成。
 
 ## 不进仓库的文件（出处：`.gitignore` 注释）
