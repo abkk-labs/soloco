@@ -867,7 +867,7 @@ class StaticDetailTest(PageBase):
     def test_card_param_opens_then_close_drops_it(self):
         m = self.model(self.cards())
         k = m["tasks"][1]["k"]
-        r = 假页面.run_page(self, m, "var o={t:txt($('.dtitle')),sel:app.className==='app has-sel'};click($('.dx'));o.closed=!$('.det');return o;",
+        r = 假页面.run_page(self, m, "var o={t:txt($('.dtitle')),sel:app.className==='app has-sel pad'};click($('.dx'));o.closed=!$('.det');return o;",
                          search="?card=" + quote(k, safe="") + "&x=1")
         self.assertEqual(r["r"], {"t": "乙", "sel": True, "closed": True})
         self.assertEqual(r["log"]["replace"], ["/?x=1"])  # replaceState 去掉 card，别的参数保留，不加历史
@@ -1021,12 +1021,35 @@ class LayoutStateTest(PageBase):
                                   "closed": True, "back": True, "inert2": False})
         self.assertEqual(r["log"]["focus"][-1], {"k": "card-" + str(cards[0].path), "ps": True})  # 回到原来的卡，不滚页面
 
-    def test_wide_detail_is_side_panel_and_column_revealed(self):
-        r = 假页面.run_page(self, self.model([self.card("a", 任务="甲", 当前环节="运维")]),
+    def test_wide_detail_floats_without_scrim(self):
+        """B54：≥ 1200 详情浮在中间内容上，不加遮罩、中间不 inert；卡片墙末尾留出浮层宽度（pad），关详情后保留到换视图。"""
+        r = 假页面.run_page(self, self.model([self.card("a", 任务="甲", 当前环节="运维"), self.card("b", 任务="乙", 当前环节="测试")]),
                          "click($('.vbtn[data-v=\"stages\"]'));click(byText('a.card','甲'));"
-                         "return {role:$('.det').getAttribute('role'),inert:$('.mid').hasAttribute('inert'),scrim:!!$('.scrim'),app:app.className};")
-        self.assertEqual(r["r"], {"role": "complementary", "inert": False, "scrim": False, "app": "app has-sel"})
-        self.assertEqual(r["log"]["scrollInto"], ["col-运维"])  # 选中卡所在的列滚进视野
+                         "var o={role:$('.det').getAttribute('role'),inert:$('.mid').hasAttribute('inert'),scrim:!!$('.scrim'),app:app.className};"
+                         "click(byText('a.card','乙'));o.t=txt($('.dtitle'));o.on=txt($('.card.on .ctitle'));"
+                         "key('Escape');o.closed=app.className;click($('.vbtn[data-v=\"overview\"]'));o.after=app.className;return o;")
+        self.assertEqual(r["r"], {"role": "complementary", "inert": False, "scrim": False, "app": "app has-sel pad",
+                                  "t": "乙", "on": "乙", "closed": "app pad", "after": "app"})
+        self.assertEqual(r["log"]["scrollInto"], [])  # 不再用 scrollIntoView（它会把整列滚进视野，可能仍被浮层挡住）
+
+    def test_reveal_delta(self):
+        """选中卡挪到浮层左边要滚的量：[a,b] 挪进 [lo,hi]，放不下时起点对齐 lo。"""
+        node = 假页面.node_or_skip(self)
+        cases = [[100, 284, 0, 600], [700, 884, 0, 600], [-50, 134, 0, 600], [0, 900, 100, 600], [500, 684, 272, 1018], [0, 10, 8, 2]]
+        code = build.CORE_JS + "process.stdout.write(JSON.stringify(" + json.dumps(cases) + ".map(function(c){return revealDelta(c[0],c[1],c[2],c[3]);})));"
+        out = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [0, 284, -50, -100, 0, 0])
+
+    def test_detail_float_css(self):
+        """B54 设计第 4 版：浮层距右上下 10、圆角 16、边框、阴影走变量；1200–1359 宽 360，其余 400；< 900 全屏无圆角无阴影。"""
+        css = build.CSS
+        self.assertIn(".det{position:absolute;top:10px;right:10px;bottom:10px;height:calc(100% - 20px);width:400px;", css)
+        self.assertIn("border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh-det)", css)
+        self.assertIn("@media (min-width:1200px) and (max-width:1359.98px){.det{width:360px}", css)
+        self.assertIn(".det{position:fixed;inset:0;width:100%;max-width:none;height:100%;border:0;border-radius:0;box-shadow:none}", css)
+        self.assertNotIn("grid-template-columns:248px minmax(0,1fr) 400px", css)  # 中间不因详情打开而变窄
+        self.assertEqual(build.THEME_LIGHT["sh-det"], "0 16px 48px rgba(0,0,0,.16),0 2px 6px rgba(0,0,0,.06)")
 
     def test_narrow_bar_and_hidden_empty_columns(self):
         r = self.page([self.card("a", 任务="甲")], "click($('.segt.nv button[data-v=\"stages\"]'));"

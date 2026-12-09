@@ -77,7 +77,7 @@ P.getClientRects=function(){for(var e=this;e;e=e.parentNode){if(e===document.doc
 P.focus=function(o){document.activeElement=this;LOG.focus.push({k:this.getAttribute('data-k')||this.getAttribute('class'),ps:!!(o&&o.preventScroll)});};
 P.blur=function(){if(document.activeElement===this)document.activeElement=document.body;};
 P.scrollIntoView=function(o){LOG.scrollInto.push(this.getAttribute('data-k')||this.getAttribute('class'));};
-P.scrollTo=function(o){if(o&&typeof o.top==='number')this.scrollTop=o.top;};
+P.scrollTo=function(o){if(o&&typeof o.top==='number')this.scrollTop=o.top;if(o&&typeof o.left==='number')this.scrollLeft=o.left;};
 P.animate=function(kf,o){LOG.anim.push({k:this.getAttribute('data-k')||this.getAttribute('data-num')||this.getAttribute('class'),kf:kf,d:o.duration});return {};};
 var html=new El('html'),body=new El('body');html.appendChild(body);
 var LD={};

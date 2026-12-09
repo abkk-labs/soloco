@@ -682,8 +682,9 @@ FAVICON_LINK = f'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,
 
 
 # ---------------------------------------------------------------- 样式（B50 分层设计稿）
-# 断点：≥ 1200 三栏（左栏 248、详情常驻 400，1200–1359 时 360）；900–1199 左栏收成 64 的首字栏、详情覆盖；
-# < 900 单栏（横向项目栏翻页，详情铺满）。中间栏宽度用容器查询（总览两张清单 ≥ 960 并排、四个数字 < 640 两列）。
+# 断点：≥ 1200 两栏（左栏 248 + 中间），详情是浮在中间内容上的卡片（B54 设计第 4 版：距右上下 10px、圆角 16，
+# 宽 400，1200–1359 时 360；不加遮罩，中间照常可滚可点）；900–1199 左栏收成 64 的首字栏、详情同样浮着但有遮罩；
+# < 900 单栏（横向项目栏翻页，详情铺满）。详情打开时中间不变窄；卡片墙末尾留出详情宽度的空白，好把最右的卡滚到浮层左边。中间栏宽度用容器查询（总览两张清单 ≥ 960 并排、四个数字 < 640 两列）。
 CSS = """
 html,body{margin:0;background:var(--bg)}
 body{color:var(--fg);font:13px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Helvetica Neue',sans-serif;-webkit-font-smoothing:antialiased}
@@ -694,8 +695,6 @@ button{font:inherit;color:inherit;margin:0}a{color:inherit;text-decoration:none}
 .ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .fx{flex:1}.nw{white-space:nowrap}.tn{font-variant-numeric:tabular-nums}
 .app{position:relative;height:100vh;height:100dvh;display:grid;grid-template-columns:248px minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;background:var(--bg);overflow-wrap:anywhere}
-.app.has-sel{grid-template-columns:248px minmax(0,1fr) 400px}
-@media (max-width:1359.98px){.app.has-sel{grid-template-columns:248px minmax(0,1fr) 360px}}
 .side{min-height:0;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column}
 .brand{flex:none;display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;font-size:15px}
 .brand b{font-weight:700}.brand span{font-weight:500;color:var(--fg2)}
@@ -812,6 +811,7 @@ html,.sc,.dbody,.plist,.wall{overflow-anchor:none}
 .glabel{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--fg3);padding:0 2px}
 .gline{flex:1;height:1px;background:var(--line)}
 .wall{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;align-items:flex-start}
+.app.pad .wall::after{content:'';flex:none;width:410px;height:1px}
 .col{flex:none;width:184px;min-height:168px;background:var(--col);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:8px;box-sizing:border-box}
 .cnone{padding:2px 3px;font-size:12px;color:var(--fg3)}
 .chead{display:flex;align-items:center;gap:6px;padding:2px 3px}
@@ -847,7 +847,8 @@ html,.sc,.dbody,.plist,.wall{overflow-anchor:none}
 .emsg{font-size:12px;color:var(--red-ink)}
 .mtag{display:inline-block;font-size:11px;line-height:18px;padding:0 7px;border-radius:9px;background:var(--red);color:#ffffff;font-weight:500;margin-right:8px}
 .scrim{display:none;position:absolute;inset:0;background:var(--scrim);z-index:29}
-.det{min-height:0;min-width:0;background:var(--card);border-left:1px solid var(--line);display:flex;flex-direction:column;box-sizing:border-box;z-index:30}
+.det{position:absolute;top:10px;right:10px;bottom:10px;height:calc(100% - 20px);width:400px;max-width:calc(100% - 20px);min-width:0;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh-det);overflow:hidden;display:flex;flex-direction:column;box-sizing:border-box;z-index:30}
+@media (min-width:1200px) and (max-width:1359.98px){.det{width:360px}.app.pad .wall::after{width:370px}}
 .dhead{flex:none;display:flex;align-items:center;gap:4px;height:52px;padding:0 10px 0 14px;border-bottom:1px solid var(--line);min-width:0;box-sizing:border-box}
 .dcrumb{appearance:none;border:0;background:transparent;cursor:pointer;font-size:12px;color:var(--fg3);padding:4px 6px;border-radius:6px;max-width:48%;flex:none}
 .dcrumb:hover{background:var(--sel);color:var(--fg)}
@@ -909,7 +910,6 @@ html,.sc,.dbody,.plist,.wall{overflow-anchor:none}
 @media (max-width:1199.98px){
 .app,.app.has-sel{grid-template-columns:64px minmax(0,1fr)}
 .side{display:none}.rail{display:flex}
-.det{position:absolute;top:0;right:0;height:100%;width:400px;box-shadow:var(--sh-hi)}
 .scrim{display:block}
 }
 @media (max-width:899.98px){
@@ -926,7 +926,8 @@ html,.sc,.dbody,.plist,.wall{overflow-anchor:none}
 .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
 .wall{flex-direction:column;overflow:visible}
 .col{width:100%;min-height:0}.col.e{display:none}.gnote{display:block}
-.det{position:fixed;inset:0;width:100%;height:100%;border-left:0}
+.det{position:fixed;inset:0;width:100%;max-width:none;height:100%;border:0;border-radius:0;box-shadow:none}
+.app.pad .wall::after{display:none}
 }
 .pj{display:flex;align-items:center;min-width:0}
 .pj-track{display:flex;align-items:center;padding:2px;border-radius:8px;background:var(--seg);gap:2px;min-width:0;max-width:100%;flex:1}
@@ -961,6 +962,7 @@ THEME_LIGHT = {
     "sh-hi": "0 0 0 .5px rgba(0,0,0,.14),0 4px 12px rgba(0,0,0,.10)",
     "sh-sel": "0 0 0 1.5px #6e6e73,0 4px 12px rgba(0,0,0,.08)",
     "sh-seg": "0 1px 2px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.06)",
+    "sh-det": "0 16px 48px rgba(0,0,0,.16),0 2px 6px rgba(0,0,0,.06)",
     "logo-bg": "#161618", "logo-dot": "#ffffff", "logo-dim": "#5c5c60", "logo-org": "#ff9500", "logo-ring": "rgba(255,255,255,0)",
 }
 THEME_DARK = {
@@ -975,6 +977,7 @@ THEME_DARK = {
     "sh-hi": "0 0 0 .5px rgba(255,255,255,.16),0 4px 12px rgba(0,0,0,.45)",
     "sh-sel": "0 0 0 1.5px #98989d,0 4px 12px rgba(0,0,0,.4)",
     "sh-seg": "0 1px 2px rgba(0,0,0,.4),0 0 0 .5px rgba(255,255,255,.06)",
+    "sh-det": "0 16px 48px rgba(0,0,0,.5),0 2px 6px rgba(0,0,0,.3)",
     "logo-bg": "#161618", "logo-dot": "#ffffff", "logo-dim": "#5c5c60", "logo-org": "#ff9500", "logo-ring": "rgba(255,255,255,.22)",
 }
 
@@ -1063,6 +1066,8 @@ function doneSel(D,P,range,proj){var today=D.now.slice(0,10),all=doneOf(P,proj);
   if(range==='7d')return all.filter(function(t){return t.days<7;});
   if(range==='today')return all.filter(function(t){return t.u.slice(0,10)===today;});
   return all.slice(0,10);}
+// 把区间 [a,b] 挪进 [lo,hi] 要滚动的量（正数 = 往后滚）；放不下时让起点对齐 lo；可见区不存在（hi ≤ lo）时不滚。详情打开时让选中卡露在浮层左边用（B54）
+function revealDelta(a,b,lo,hi){if(hi<=lo)return 0;var d=b>hi?b-hi:0;if(a-d<lo)d=a-lo;return d;}
 function projKey(D,name){for(var i=0;i<D.projects.length;i++)if(D.projects[i].name===name)return 'p'+(i+1);return 'p0';}
 
 function openA(cls,key,t,kids,extra){var a={'class':cls,'data-k':key,href:t.href,'data-act':'open','data-path':t.k};if(extra)for(var x in extra)a[x]=extra[x];return h('a',a,kids);}
@@ -1259,7 +1264,8 @@ function view(S,D,v){var P=prep(D),body;
   if(S.view==='overview')body=overview(S,D,P);else if(S.view==='done')body=doneView(S,D,P);else if(S.view==='errors')body=errorsView(S,D,P);else body=wallView(S,D,P);
   var cur=S.view==='project'?S.proj:{overview:'总览',stages:'按环节',done:'已完成',errors:'格式有误'}[S.view];
   var hide=v.overlay&&S.sel?{inert:true,'aria-hidden':'true'}:{};
-  return h('div',{id:'app','class':'app'+(S.sel?' has-sel':''),'data-view':S.view},[
+  // pad：卡片墙末尾留出浮层宽度的空白（打开过详情后保留到换视图 / 换项目，关详情时滚动位置不会被挤回去）
+  return h('div',{id:'app','class':'app'+(S.sel?' has-sel':'')+(S.sel||S.pad?' pad':''),'data-view':S.view},[
     sideView(S,D,P,v),railView(S,D,P,v),
     h('main',{'class':'mid',inert:hide.inert,'aria-hidden':hide['aria-hidden']},[
       h('div',{'class':'top'},[S.view==='overview'?h('span',{'class':'crcur'},['全部项目']):[h('button',{type:'button','class':'crumb','data-act':'view','data-v':'overview'},['全部项目']),h('span',{'class':'crsep'},['›']),h('span',{'class':'crcur ell',title:cur},[cur])],
@@ -1319,7 +1325,7 @@ PAGE_JS = r"""(function(){
 /*@THEME@*/
 var D=JSON.parse(document.getElementById('board-data').textContent),LIVE=D.mode==='live',K='__KEY__';
 var app=document.getElementById('app'),body=document.body;
-var S={view:'overview',proj:null,sel:null,exp:{},range:'10',pdone:false,det:null,opener:null},checked=D.now.slice(11),seq=0,pj=null;
+var S={view:'overview',proj:null,sel:null,exp:{},range:'10',pdone:false,det:null,opener:null,pad:false},checked=D.now.slice(11),seq=0,pj=null;
 var mqO=window.matchMedia('(max-width:1199.98px)'),mqN=window.matchMedia('(max-width:899.98px)'),mqR=window.matchMedia('(prefers-reduced-motion: reduce)');
 function hasProj(n){return D.projects.some(function(p){return p.name===n;});}
 try{var s=JSON.parse(localStorage.getItem(K)||'{}')||{};
@@ -1336,8 +1342,8 @@ function render(){var keep=[].map.call(app.querySelectorAll('.sc,.dbody,.plist,.
   if(window.scrollY!==wy||window.scrollX!==wx)window.scrollTo(wx,wy);if(pj)pj.sync();}
 function scroller(){return mqN.matches?null:app.querySelector('.sc');}
 function toTop(){var sc=scroller();if(sc)sc.scrollTop=0;[].forEach.call(app.querySelectorAll('.wall'),function(w){w.scrollLeft=0;});}  // 换视图 / 换项目：回到顶部、卡片墙回到最左
-function go(v){S.view=v;if(v!=='project')S.proj=null;save();render();toTop();}
-function pick(p){if(!p){S.proj=null;if(S.view==='project')S.view='overview';}else{S.view='project';S.proj=p;}save();render();toTop();}
+function go(v){S.view=v;S.pad=false;if(v!=='project')S.proj=null;save();render();toTop();}
+function pick(p){S.pad=false;if(!p){S.proj=null;if(S.view==='project')S.view='overview';}else{S.view='project';S.proj=p;}save();render();toTop();}
 function fixState(){if(S.view==='project'&&!hasProj(S.proj)){S.view='overview';S.proj=null;}}
 // FLIP：fn 前后量 .fp[data-k] 的位置和 [data-num] 的数字
 function flip(fn){if(mqR.matches||!app.animate){fn();return;}var R={},N={},els=app.querySelectorAll('.fp[data-k]'),i,r,k,el;
@@ -1361,14 +1367,22 @@ function loadDetail(path,refresh){if(!LIVE)return;var my=++seq;
   .catch(function(){if(my!==seq||S.sel!==path)return;if(!refresh){S.det={path:path,state:'offline'};render();}});}
 function byKey(k){if(!k)return null;var els=app.querySelectorAll('[data-k]');for(var i=0;i<els.length;i++)if(els[i].getAttribute('data-k')===k)return els[i];return null;}
 function shown(el){return !!(el&&el.getClientRects().length);}
-function open(path,el,restore){var was=S.sel;if(urlCard()!==path)dropUrlCard();S.sel=path;S.opener=el?el.getAttribute('data-k'):null;
+function open(path,el,restore){var was=S.sel;if(urlCard()!==path)dropUrlCard();S.sel=path;S.pad=true;S.opener=el?el.getAttribute('data-k'):null;
   if(was!==path)loadDetail(path,false);render();
   var det=app.querySelector('.det'),db=app.querySelector('.dbody'),ov=mqO.matches,rm=mqR.matches||restore;
   if(was!==path&&db)db.scrollTop=0;
   if(!rm&&det&&det.animate){if(!was)det.animate(ov?[{transform:'translateX(24px)',opacity:0},{transform:'none',opacity:1}]:[{opacity:0},{opacity:1}],{duration:ov?220:150,easing:'cubic-bezier(.2,.8,.2,1)'});
     else if(was!==path&&db)db.animate([{opacity:.35},{opacity:1}],{duration:150,easing:'ease-out'});}
   if(ov){var x=app.querySelector('.dx');if(x)x.focus({preventScroll:true});}
-  else{var c=byKey('card-'+path);if(shown(c)){var col=c.closest('.col');(col||c).scrollIntoView({block:'nearest',inline:'nearest',behavior:mqR.matches?'auto':'smooth'});}}}
+  if(!mqN.matches){var c=byKey('card-'+path);if(!shown(c))c=el&&app.contains(el)&&shown(el)?el:null;if(c)reveal(c,det,rm);}}
+// 详情浮在中间内容上（B54）：选中卡被浮层挡住时，卡片墙横向滚到卡露在浮层左边（留 12px），必要时中间纵向滚到卡完整可见
+// 浮层的最终左边：打开时有 translateX 入场动画，getBoundingClientRect 会算上位移，这里用不受 transform 影响的 offsetLeft
+function detLeft(det){var x=det.offsetLeft;return typeof x==='number'?app.getBoundingClientRect().left+x:det.getBoundingClientRect().left;}
+function reveal(c,det,rm){var b=rm?'auto':'smooth',r=c.getBoundingClientRect(),w=c.closest('.wall'),sc=scroller(),dx=0,dy=0,wr,sr;
+  if(w){wr=w.getBoundingClientRect();dx=revealDelta(r.left,r.right,wr.left,det?Math.min(wr.right,detLeft(det)-12):wr.right);}
+  if(sc&&sc.contains(c)){sr=sc.getBoundingClientRect();dy=revealDelta(r.top,r.bottom,sr.top+8,sr.bottom-8);}
+  if(Math.abs(dx)>=1)w.scrollTo({left:w.scrollLeft+dx,behavior:b});
+  if(Math.abs(dy)>=1)sc.scrollTo({top:sc.scrollTop+dy,behavior:b});}
 function close(){if(!S.sel)return;var path=S.sel,det=app.querySelector('.det'),inP=det&&det.contains(document.activeElement),ov=mqO.matches;
   S.sel=null;S.det=null;seq++;dropUrlCard();render();
   if(!(inP||ov))return;var o=byKey(S.opener);
