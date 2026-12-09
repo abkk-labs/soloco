@@ -856,6 +856,22 @@ class LiveRefreshTest(PageBase):
         self.assertTrue(all(a[2] == 240 for a in fades if a[0] in ("card-", "tl-y-", "kid-/")))
         self.assertIn(["ch-o", "fade", 200], r["anim"])  # “未完成 N”变了：数字轻轻换上
 
+    def test_card_moves_into_empty_column(self):
+        # 设计稿第 3 版：空列也是正常宽度的列，卡片换进来时就落在这一列里（同一个节点，“没有任务”换成卡片）
+        cfg = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}]}
+        link = lambda p: "/?card=" + quote(str(p), safe="")
+        m1 = self.model([self.card("a", 任务="甲", 当前环节="工程师")], cfg, live=True, fp="fp1", link=link)
+        m2 = self.model([self.card("a", 任务="甲", 当前环节="测试", 更新时间="2026-12-07 21:00")], cfg, live=True, fp="fp2", link=link)
+        r = 假页面.run_page(self, m1, f"FETCH['/data']={json.dumps(m2, ensure_ascii=False)};"
+                                   "click($('.vbtn[data-v=\"stages\"]'));var col=$('[data-k=\"col-测试\"]'),"
+                                   "before=[col.className,txt(col.querySelector('.cnone'))];"
+                                   "(LD.visibilitychange||[]).forEach(function(f){f();});await tick(20);"
+                                   "var now=$('[data-k=\"col-测试\"]');return {before:before,same:now===col,cls:now.className,"
+                                   "none:!!now.querySelector('.cnone'),cards:now.querySelectorAll('a.card').map(txt).length,"
+                                   "n:txt(now.querySelector('.ccnt')),eng:$('[data-k=\"col-工程师\"]').className};",
+                         fetch={"/fingerprint": "fp2"})["r"]
+        self.assertEqual(r, {"before": ["col e", "没有任务"], "same": True, "cls": "col", "none": False, "cards": 1, "n": "1", "eng": "col e"})
+
     def test_same_fingerprint_no_data_fetch(self):
         m1, _ = self.models()
         r = 假页面.run_page(self, m1, "(LD.visibilitychange||[]).forEach(function(f){f();});await tick(10);return txt($('.check'));",
@@ -914,6 +930,21 @@ class LayoutStateTest(PageBase):
         self.assertEqual(r["note"], "没有任务：项目负责人、产品经理、设计师、架构师、测试、运维")
         self.assertEqual(r["seg"], ["p0", "p1"])
         self.assertEqual(r["pressed"], "stages")
+
+    def test_empty_columns_same_width_with_header(self):
+        # 设计稿第 3 版：空岗位列不再收窄，和有卡的列同宽 248，列头照常（头像、岗位名、0），正文一行“没有任务”
+        r = self.page([self.card("a", 任务="甲", 当前环节="工程师")], "click($('.vbtn[data-v=\"stages\"]'));"
+                      "var c=$('.col.e[data-k=\"col-测试\"]');"
+                      "return {head:[txt(c.querySelector('.av')),txt(c.querySelector('.cname')),txt(c.querySelector('.ccnt'))],"
+                      "body:txt(c.querySelector('.cnone')),cards:c.querySelectorAll('a.card').length,"
+                      "order:$$('.col').map(function(x){return x.getAttribute('data-k').slice(4);})};")
+        self.assertEqual(r["head"], [build.ROLE_INITIAL["测试"], "测试", "0"])
+        self.assertEqual((r["body"], r["cards"]), ("没有任务", 0))
+        self.assertEqual(r["order"], list(build.STAGES[:7]))  # 流水线顺序不变，空列也占位
+        css = build.CSS
+        self.assertIn(".col{flex:none;width:248px;", css)
+        self.assertNotRegex(css, r"\.col\.e\{[^}]*width")  # 宽屏下空列没有单独的宽度
+        self.assertIn(".col.e{display:none}", css)  # < 900 空岗位照旧合成一行
 
     def test_focus_ring_keyboard_only(self):
         css = build.CSS

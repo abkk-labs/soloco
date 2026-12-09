@@ -784,12 +784,10 @@ html,.sc,.dbody,.plist,.wall{overflow-anchor:none}
 .gline{flex:1;height:1px;background:var(--line)}
 .wall{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;align-items:flex-start}
 .col{flex:none;width:248px;min-height:168px;background:var(--col);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:8px;box-sizing:border-box}
-.col.e{width:40px;padding:10px 0;align-items:center;color:var(--fg3)}
+.cnone{padding:2px 3px;font-size:12px;color:var(--fg3)}
 .chead{display:flex;align-items:center;gap:6px;padding:2px 3px}
 .cname{font-weight:600;font-size:13px}
 .ccnt{color:var(--fg3);font-variant-numeric:tabular-nums}
-.col.e .av{color:var(--fg3)}.col.e .ccnt{font-size:11px;color:var(--fg3)}
-.vname{writing-mode:vertical-rl;font-size:12px;letter-spacing:.12em}
 .gnote{display:none;font-size:12px;color:var(--fg3);padding:0 2px}
 .card{display:flex;flex-direction:column;gap:7px;background:var(--card);border-radius:10px;padding:10px 11px;box-shadow:var(--sh);min-width:0;width:100%;box-sizing:border-box}
 .card:hover{box-shadow:var(--sh-hi)}.card.on{box-shadow:var(--sh-sel)}
@@ -1140,9 +1138,10 @@ function wallView(S,D,P,narrow){var proj=S.view==='project'?S.proj:null;
   var gs=groupsOf(D,P,scope),multi=gs.length>1;
   gs.forEach(function(g){var cnt=0,empties=[];
     var cols=g.roles.map(function(role){var cs=scope.filter(function(t){return t.r===role;}).sort(bySev);cnt+=cs.length;
-      if(!cs.length){empties.push(role);return h('div',{'class':'col e','data-k':'col-'+role,title:role+'：没有任务'},[h('span',{'class':'av l'},[ri(P,role)]),h('span',{'class':'vname'},[role]),h('span',{'class':'ccnt','data-num':'col-'+role},['0'])]);}
-      return h('div',{'class':'col','data-k':'col-'+role},[h('div',{'class':'chead'},[h('span',{'class':'av l'},[ri(P,role)]),h('span',{'class':'cname ell'},[role]),h('span',{'class':'ccnt','data-num':'col-'+role},[cs.length])]),
-        cs.map(function(t){return card(S,P,t,!proj);})]);});
+      if(!cs.length)empties.push(role);
+      // 空列和有卡的列同宽（设计稿第 3 版）：列头照常，正文一行“没有任务”；卡片换进来时列还是同一个节点，落点不变
+      return h('div',{'class':'col'+(cs.length?'':' e'),'data-k':'col-'+role},[h('div',{'class':'chead'},[h('span',{'class':'av l'},[ri(P,role)]),h('span',{'class':'cname ell'},[role]),h('span',{'class':'ccnt','data-num':'col-'+role},[cs.length])]),
+        cs.length?cs.map(function(t){return card(S,P,t,!proj);}):h('div',{'class':'cnone'},['没有任务'])]);});
     out.push(h('section',{'class':'grp','aria-label':g.key+'板块'},[
       multi?h('div',{'class':'glabel'},[h('span',null,[g.key+'板块']),h('span',{'class':'tn','data-num':'grp-'+g.key},[cnt]),h('span',{'class':'gline'})]):null,
       h('div',{'class':'wall','data-k':'wall-'+g.key},cols),
