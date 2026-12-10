@@ -206,6 +206,30 @@ def read_card(path: Path, source: str = "") -> Card:
     return card
 
 
+WAIT_HINT = "没写要你决定什么，请让项目负责人补上"
+NO_ASK = {"", "无", "暂无", "没有", "没有了", "-", "—", "/", "n/a", "none"}  # “等你决定”字段里表示“没有要决定的事”的写法
+
+
+def has_ask(value: str | None) -> bool:
+    """“等你决定”字段有没有实际内容：去掉首尾空白和结尾的 。.！! 后，是 NO_ASK 之一（不分大小写）就算没有。"""
+    core = (value or "").strip().rstrip("。.！! \t").strip()
+    return core.casefold() not in NO_ASK
+
+
+def wait_info(card: Card) -> tuple[bool, str]:
+    """算不算“等你决定”、问题显示什么——只在这一处判断（B59），总览、左栏、卡片、详情都用这份结果。
+
+    未完成的卡，状态是“等你决定”或“等你决定”字段有实际内容（has_ask）都算；
+    状态是“等你决定”但字段没写内容时，问题处显示固定提示 WAIT_HINT，不显示“无”。已完成的卡不算。"""
+    if card.done:
+        return False, ""
+    ask = (card.fields.get("等你决定") or "").strip()
+    has = has_ask(ask)
+    if has or card.fields.get("状态") == "等你决定":
+        return True, ask if has else WAIT_HINT
+    return False, ""
+
+
 def stuck_reasons(card: Card, now: datetime, stale_days: int) -> list[str]:
     """卡住：未完成，且返工 ≥ 2 次或超过 stale_days 天未更新（天数按整天向下取整，正好 stale_days 天不算）。"""
     if card.done:
@@ -305,7 +329,8 @@ class Task:
     r: str
     st: str
     rw: int
-    ask: str
+    ask: str  # 等你决定的问题（wait_info 给出；不算等你决定时为空）
+    is_wait: bool
     u: str
     dt: datetime
     mins: int
@@ -322,10 +347,6 @@ class Task:
     @property
     def reason(self) -> str:
         return " · ".join(self.reasons)
-
-    @property
-    def is_wait(self) -> bool:
-        return not self.done and self.st == "等你决定"
 
     @property
     def path(self) -> str:
@@ -355,9 +376,10 @@ def make_task(card: Card, now: datetime, stale_days: int, initials: dict[str, st
     f = card.fields
     dt = card.updated or now
     mins = int((now - dt).total_seconds() // 60)
+    is_wait, ask = wait_info(card)
     return Task(
         card=card, p=f["项目"], n=f["任务"], s=f["档位"], r=f["当前环节"], st=f["状态"], rw=card.rework,
-        ask=f.get("等你决定", ""), u=f["更新时间"], dt=dt, mins=mins, days=mins // 1440, done=card.done,
+        ask=ask, is_wait=is_wait, u=f["更新时间"], dt=dt, mins=mins, days=mins // 1440, done=card.done,
         reasons=stuck_reasons(card, now, stale_days), pi=initials.get(f["项目"], initial(f["项目"])),
         href=link(card.path),
     )
@@ -491,7 +513,7 @@ def detail_data(card: Card, text: str | None, now: datetime, stale_days: int) ->
     p = card.fields.get("项目") or card.source
     n = card.fields.get("任务") or card.path.parent.name
     data = {
-        "p": p, "n": n, "errors": list(card.errors), "fields": {}, "fieldErr": {}, "stuck": "", "done": False,
+        "p": p, "n": n, "errors": list(card.errors), "fields": {}, "fieldErr": {}, "stuck": "", "done": False, "wait": False, "ask": "",
         "ago": "", "stale": False, "body": "", "raw": "", "tl": [], "kind": "ok",
     }
     if text is None or (card.errors and card.errors[0].startswith("读取失败：")):
@@ -507,6 +529,7 @@ def detail_data(card: Card, text: str | None, now: datetime, stale_days: int) ->
         mins = int((now - card.updated).total_seconds() // 60)
         data["ago"] = ago_text(mins)
         data["stale"] = not card.done and (now - card.updated).days > stale_days
+    data["wait"], data["ask"] = wait_info(card)
     if not card.errors:  # 字段有误时不判断卡住（看板也不把这类卡算作任务）
         data["stuck"] = " · ".join(stuck_reasons(card, now, stale_days))
     return data
@@ -585,7 +608,7 @@ def board_model(cards: list[Card], bad: list[Card], config: dict, now: datetime,
             sec = lead_sector(parse_timeline(split_body(c.text or ""), now), proj_secs.get(t.p, set()))
         tasks.append({
             "k": t.path, "href": t.href, "p": t.p, "n": t.n, "s": t.s, "r": t.r, "st": t.st, "rw": t.rw,
-            "ask": t.ask if t.is_wait else "", "u": t.u, "ago": t.ago, "days": t.days, "done": t.done,
+            "ask": t.ask, "u": t.u, "ago": t.ago, "days": t.days, "done": t.done,
             "wait": t.is_wait, "stuck": t.stuck, "reason": t.reason, "stale": not t.done and t.days > stale_days,
             "sec": sec,
         })
@@ -1245,8 +1268,7 @@ function detailBody(S,D,P,info){var st=S.det||{},d=st.data;
     out.push(h('div',{'class':'dstate'},[h('b',null,[gone?'这张状态卡已经不在了':'连接不上本地服务']),
       h('p',null,[gone?'它可能已被删除，或任务文件夹被改名、移走。下一次检查时看板会更新。':'看板服务可能已经停止。重新启动服务后点“重试”；看板仍能看，只是不会自动刷新。']),
       h('div',null,[gone?null:h('button',{type:'button','class':'tb','data-act':'retry'},['重试']),h('button',{type:'button','class':'tb','data-act':'close'},['关闭详情'])])]));return out;}
-  var f=d.fields||{},ask=f['等你决定'];
-  if(d.kind==='ok'&&ask&&ask!=='无'&&!d.done&&!d.fieldErr['等你决定'])out.push(h('div',{'class':'dwait'},[h('span',{'class':'t'},[h('i'),'等你决定']),h('span',{'class':'q'},[ask]),h('span',{'class':'h'},['看板只读，请在项目负责人的对话里回复。'])]));
+  if(d.kind==='ok'&&d.wait)out.push(h('div',{'class':'dwait'},[h('span',{'class':'t'},[h('i'),'等你决定']),h('span',{'class':'q'},[d.ask]),h('span',{'class':'h'},['看板只读，请在项目负责人的对话里回复。'])]));
   if(d.stuck)out.push(h('div',{'class':'dstuck'},[h('span',{'class':'ebang'},['!']),'卡住 · '+d.stuck]));
   if(d.errors.length){var rf=d.kind==='readfail';out.push(h('div',{'class':'derr'},[h('b',null,[h('span',{'class':'ebang'},['!']),rf?'读取失败':'格式有误 '+d.errors.length+' 处']),
     d.errors.map(function(t){return h('span',null,[rf?t.replace(/^读取失败：/,''):t]);})]));}
@@ -1536,8 +1558,8 @@ def main(argv: list[str] | None = None) -> None:
     OUTPUT_PATH.write_text(render(good, bad, config, now, missing), encoding="utf-8")
 
     stale_days = int(config.get("stale_days", 3))
-    waiting = [c for c in good if c.fields.get("状态") == "等你决定"]
-    stuck = [c for c in good if c.fields.get("状态") != "等你决定" and stuck_reasons(c, now, stale_days)]
+    waiting = [c for c in good if wait_info(c)[0]]
+    stuck = [c for c in good if not wait_info(c)[0] and stuck_reasons(c, now, stale_days)]
     print(f"已生成：{OUTPUT_PATH}")
     print(f"状态卡 {len(cards)} 张：正常 {len(good)}，格式有误 {len(bad)}")
     print(f"等你决定 {len(waiting)}，卡住 {len(stuck)}")

@@ -258,6 +258,83 @@ class DoneStageTest(PageBase):
         self.assertEqual(r, {"wall": ["在做"], "done": ["✓做完了"], "role": "完完成并归档", "mid": "中档"})
 
 
+class WaitMismatchTest(PageBase):
+    """B59：“等你决定”字段和状态对不上时也提示。判断只在 build.wait_info 一处，总览、左栏、卡片、详情用同一份结果。"""
+
+    def cards(self):
+        return [
+            self.card("a", 任务="甲", 状态="进行中", 等你决定="要不要换数据库？"),   # 状态没改，字段写了问题：算
+            self.card("b", 任务="乙", 状态="等你决定", 等你决定="无"),               # 状态是等你决定，字段写“无”：算，显示固定提示
+            self.card("c", 任务="丙", 状态="已完成", 等你决定="还写着"),             # 已完成：不算，残留内容不提示
+            self.card("d", 任务="丁", 状态="等你决定", 等你决定="选 A 还是 B"),      # 两边对得上：照旧
+            self.card("e", 任务="戊", 状态="进行中", 等你决定="无"),                 # 普通进行中：不算
+        ]
+
+    def test_wait_info_single_rule(self):
+        got = [build.wait_info(c) for c in self.cards()]
+        self.assertEqual(got, [(True, "要不要换数据库？"), (True, build.WAIT_HINT), (False, ""), (True, "选 A 还是 B"), (False, "")])
+        self.assertNotIn("无", build.WAIT_HINT)
+        # 字段缺失（这张卡本身进“格式有误”）也不显示空白；返工中写了问题同样算
+        self.assertEqual(build.wait_info(self.card("f", 状态="等你决定", 等你决定=None)), (True, build.WAIT_HINT))
+        self.assertEqual(build.wait_info(self.card("g", 状态="返工中", 等你决定="先修哪个")), (True, "先修哪个"))
+
+    def test_no_ask_spellings(self):
+        # 去掉首尾空白和结尾标点（。.！!）后是这些写法之一（不分大小写）都当成没有内容
+        for v in (None, "", "  ", "无", " 无 ", "无。", "无.", "无！", "无!", "暂无", "暂无。", "没有", "没有了。", "-", "—", "/",
+                  "N/A", "n/a", "N/a.", "none", "None", "NONE!", "。", "无 。"):
+            self.assertFalse(build.has_ask(v), repr(v))
+            self.assertEqual(build.wait_info(self.card("p", 状态="进行中", 等你决定=v)), (False, ""), repr(v))
+        self.assertEqual(build.wait_info(self.card("q", 状态="等你决定", 等你决定="暂无。")), (True, build.WAIT_HINT))
+        for v in ("无法登录，要不要回滚？", "没有预算了，砍哪块", "选 A 还是 B", "A/B", "none of them?", "要不要换数据库。", "？"):
+            self.assertTrue(build.has_ask(v), v)
+            self.assertEqual(build.wait_info(self.card("r", 状态="进行中", 等你决定=v)), (True, v), v)
+
+    def test_model_and_detail_agree(self):
+        m = self.model(self.cards())
+        by = {t["n"]: t for t in m["tasks"]}
+        self.assertEqual({n: (t["wait"], t["ask"]) for n, t in by.items()}, {
+            "甲": (True, "要不要换数据库？"), "乙": (True, build.WAIT_HINT), "丙": (False, ""),
+            "丁": (True, "选 A 还是 B"), "戊": (False, "")})
+        for n, t in by.items():  # 详情和卡片是同一份结果
+            d = m["details"][t["k"]]
+            self.assertEqual((d["wait"], d["ask"]), (t["wait"], t["ask"]), n)
+        self.assertEqual(m["details"][by["丙"]["k"]]["fields"]["等你决定"], "还写着")  # 字段原文照常给，只是不提示
+
+    def test_page_overview_side_card_detail_agree(self):
+        steps = ("var o={};o.stat=txt($('.stat .n'));o.sh=txt($('[data-num=\"sh-w\"]'));o.side=$$('.vbtn[data-v=\"overview\"] .pill').map(txt);"
+                 "o.rows=$$('#sec-wait a.row').map(function(r){return txt(r.querySelector('.rname'))+'|'+txt(r.querySelector('.ask'));}).sort();"
+                 "o.proj=$$('.pill.sm').map(function(e){return e.className+'='+txt(e);});"
+                 "o.det={};['甲','乙'].forEach(function(n){click(byText('#sec-wait a.row',n));o.det[n]=txt($('.dwait .q'));});"
+                 "click($('.vbtn[data-v=\"stages\"]'));o.mk={};o.dw={};['甲','乙','丙','丁','戊'].forEach(function(n){var c=byText('a.card',n);"
+                 "if(!c){o.mk[n]=null;return;}var k=c.querySelector('.mk');o.mk[n]=k?txt(k):'';click(c);o.dw[n]=$('.dwait')?txt($('.dwait .q')):'';});return o;")
+        r = self.page(self.cards(), steps)
+        self.assertEqual((r["stat"], r["sh"], r["side"]), ("3", "3", ["3"]))
+        self.assertEqual(r["rows"], sorted(["甲|要不要换数据库？", "乙|" + build.WAIT_HINT, "丁|选 A 还是 B"]))
+        self.assertEqual(r["proj"], ["pill sm w=3"])
+        self.assertEqual(r["det"], {"甲": "要不要换数据库？", "乙": build.WAIT_HINT})
+        self.assertEqual(r["mk"], {"甲": "等你决定", "乙": "等你决定", "丙": None, "丁": "等你决定", "戊": ""})
+        self.assertEqual(r["dw"], {"甲": "要不要换数据库？", "乙": build.WAIT_HINT, "丁": "选 A 还是 B", "戊": ""})
+
+    def test_done_card_detail_has_no_wait_block(self):
+        r = self.page([self.card("c", 任务="丙", 状态="已完成", 等你决定="还写着")],
+                      "var n=txt($('.stat .n'));click($('.vbtn[data-v=\"done\"]'));click(byText('a','丙'));return {open:!!$('.det'),wait:!!$('.dwait'),n:n};")
+        self.assertEqual(r, {"open": True, "wait": False, "n": "0"})
+
+    def test_wait_card_not_counted_stuck(self):
+        # 字段有内容、状态没改、又返工 2 次：只算等你决定（和状态写对时一样），卡片标“也卡住”
+        r = self.page([self.card("a", 任务="甲", 返工次数="2", 等你决定="要不要换数据库？")],
+                      "var o={n:$$('.stat .n').map(txt).slice(0,2),stuck:$$('#sec-stuck a.row').length,reason:txt($('#sec-wait .reason'))};"
+                      "click($('.vbtn[data-v=\"stages\"]'));o.mk=txt($('a.card .mk'));return o;")
+        self.assertEqual(r, {"n": ["1", "0"], "stuck": 0, "reason": "也卡住：已返工 2 次", "mk": "等你决定 · 也卡住"})
+
+    def test_page_script_does_not_judge_again(self):
+        # 页面脚本不再自己看字段和“无”，只用数据里的 wait / ask
+        page = build.render([], [], {"projects": []}, NOW, [])
+        self.assertNotIn("!=='无'", page)
+        self.assertNotIn("f['等你决定']", page)
+        self.assertIn("d.wait", page)
+
+
 class SectorTest(PageBase):
     """B34：运营板块的 5 个岗位；B50 起卡片墙按当前范围（全部 / 某个项目）里有卡的板块分组。"""
 
