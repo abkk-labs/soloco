@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -26,6 +27,9 @@ import 假页面  # noqa: E402
 
 NOW = datetime(2026, 12, 7, 21, 23)
 FIELDS = {"项目": "Meadow", "任务": "任务", "档位": "中", "当前环节": "工程师", "状态": "进行中", "返工次数": "0", "等你决定": "无", "更新时间": "2026-12-07 10:00"}
+
+
+F = "。这里只写岗位名（例如“项目负责人”“运维”）；等你拍板的事写进“等你决定”，卡住的原因写进进展记录"  # B58：当前环节写错时报错后面的改法
 
 
 class Base(unittest.TestCase):
@@ -63,13 +67,30 @@ class InitialsTest(unittest.TestCase):
 
 
 class ValidationTest(Base):
+    def test_stage_fix_from_role_list(self):
+        # B58：当前环节写错时给改法；岗位数来自 STAGES，例子里的岗位名来自 SECTOR_ROLES，不写死
+        msg = self.card("s1", 当前环节="等测试回话（Meadow 首页）").errors[0]
+        self.assertEqual(msg, f"当前环节「等测试回话（Meadow 首页）」不是 {len(build.STAGES)} 个岗位之一。{build.STAGE_FIX}")
+        self.assertIn(f"“{build.LEAD_ROLE[0]}”“{build.SECTOR_ROLES[0][1][-1][0]}”", build.STAGE_FIX)
+        self.assertIn("等你决定", build.STAGE_FIX)
+        self.assertIn("进展记录", build.STAGE_FIX)
+        self.assertIn(f"“{build.LEAD_ROLE[0]}”“{build.SECTOR_ROLES[0][1][-1][0]}”", build.STAGE_HINT)
+        # 换一份岗位名单，文案跟着变
+        with mock.patch.object(build, "STAGES", build.STAGES + ["占位岗"]):
+            self.assertIn("不是 13 个岗位之一", self.card("s2", 当前环节="卡住（等 Birch 日志）").errors[0])
+
+    def test_missing_stage_hint_only_when_stage_missing(self):
+        self.assertEqual(self.card("m1", 任务=None, 当前环节=None).errors, [f"缺少字段：任务、当前环节。{build.STAGE_HINT}"])
+        self.assertEqual(self.card("m2", 任务=None).errors, ["缺少字段：任务"])
+        self.assertEqual(self.card("m3", 当前环节="").errors, [f"缺少字段：当前环节。{build.STAGE_HINT}"])
+
     def test_messages(self):
         self.assertEqual(self.card("a", 档位="中等").errors, ["档位 写成了「中等」，应为 小 / 中 / 大"])
-        self.assertEqual(self.card("b", 当前环节=None).errors, ["缺少字段：当前环节"])
+        self.assertEqual(self.card("b", 当前环节=None).errors, ["缺少字段：当前环节。当前环节只写岗位名（例如“项目负责人”“运维”）"])
         self.assertEqual(self.card("c", 更新时间="12月6日").errors, ["更新时间 格式不对：「12月6日」，应为 YYYY-MM-DD HH:MM"])
         self.assertEqual(self.card("d", 状态="暂停").errors, ["状态 取值「暂停」不在可选范围内"])
         self.assertEqual(self.card("e", 返工次数="两次").errors, ["返工次数 不是整数：「两次」"])
-        self.assertEqual(self.card("f", 当前环节="前端").errors, ["当前环节「前端」不是 12 个岗位之一"])
+        self.assertEqual(self.card("f", 当前环节="前端").errors, ["当前环节「前端」不是 12 个岗位之一"+F])
         self.assertEqual(self.card("g", 项目=None, 任务=None).errors, ["缺少字段：项目、任务"])
         empty = self.root / "h" / "状态.md"
         empty.parent.mkdir()
@@ -220,12 +241,12 @@ class DoneStageTest(PageBase):
 
     def test_open_with_done_stage_still_errors(self):
         c = self.card("b", 当前环节="完成")
-        self.assertEqual(c.errors, ["当前环节「完成」不是 12 个岗位之一"])
+        self.assertEqual(c.errors, ["当前环节「完成」不是 12 个岗位之一"+F])
         self.assertEqual(c.field_errors, {"当前环节": "不是岗位之一"})
 
     def test_bad_status_does_not_release_stage(self):
         c = self.card("c", 状态="完成了", 当前环节="完成")
-        self.assertEqual(c.errors, ["当前环节「完成」不是 12 个岗位之一", "状态 取值「完成了」不在可选范围内"])
+        self.assertEqual(c.errors, ["当前环节「完成」不是 12 个岗位之一"+F, "状态 取值「完成了」不在可选范围内"])
         self.assertEqual(c.field_errors, {"当前环节": "不是岗位之一", "状态": "不在可选范围"})
 
     def test_done_card_listed_not_in_columns(self):
@@ -265,7 +286,7 @@ class SectorTest(PageBase):
 
     def test_other_names_still_rejected(self):
         for i, role in enumerate(["运营", "前端", "审核员", "用户"]):
-            self.assertEqual(self.card(f"x{i}", 当前环节=role).errors, [f"当前环节「{role}」不是 12 个岗位之一"], role)
+            self.assertEqual(self.card(f"x{i}", 当前环节=role).errors, [f"当前环节「{role}」不是 12 个岗位之一"+F], role)
 
     def test_dev_only_one_group_no_label(self):
         g = self.wall([self.card("a"), self.card("b", 当前环节="项目负责人", 状态="等你决定", 等你决定="选")])
@@ -310,7 +331,7 @@ class SectorTest(PageBase):
         cards, missing = build.scan(config, data)
         good = [c for c in cards if not c.errors]
         bad = [c for c in cards if c.errors]
-        self.assertEqual([c.errors for c in bad], [["当前环节「前端」不是 12 个岗位之一"]])
+        self.assertEqual([c.errors for c in bad], [["当前环节「前端」不是 12 个岗位之一"+F]])
         roles = {c.fields["当前环节"] for c in good}
         self.assertTrue(set(self.OPS) <= roles)
         m = build.board_model(good, bad, config, NOW, missing)

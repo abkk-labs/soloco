@@ -122,7 +122,7 @@ Python 只算数据（卡住、等你决定、格式有误的判断都在 Python
 
 岗位按板块定义在 `build.py` 的 `SECTOR_ROLES` 一处（`STAGES`、`ROLE_INITIAL` 由它派生，服务模式面板的头像首字也由它注入）：项目负责人共用，开发 6 位、运营 5 位，共 12 个，“当前环节”写其中之一（旧名“总负责人”兼容）。卡片墙只显示有卡的板块；两个板块都有卡时分“开发”“运营”两组，两组最前面各有一列项目负责人，但每张负责人卡只挂一处：按进展记录里最近的非负责人岗位（交接优先看交给谁）定板块，没有就看同项目其他卡是否只属一个板块，再不行归开发；某组没有负责人卡时这列为空列；详情“板块”显示推断结果（`lead_sector`，B53；B34 起分组，B50 起按当前选的范围算）。
 
-状态卡字段和取值见 `soloco-lead/参考/状态卡模板.md`，写错的卡会列进“格式有误”。状态为“已完成”的卡不检查“当前环节”（非空即可，B29）。
+状态卡字段和取值见 `soloco-lead/参考/状态卡模板.md`，写错的卡会列进“格式有误”；当前环节写错或没写时，报错后面附改法（只写岗位名，等拍板写“等你决定”，卡住原因写进展记录，B58）。状态为“已完成”的卡不检查“当前环节”（非空即可，B29）。
 
 ## 开机自启（出处：`board/自启动/安装.sh`、`卸载.sh`）
 
@@ -168,7 +168,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File board/自启动/卸载.ps1  
 python3 -B -m unittest discover -s board/测试
 ```
 
-- 229 个测试（`test_build.py` 128 个、`test_serve.py` 47 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 7 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应，`plugin.json` 有 `version` 且等于 `更新记录.md` 最上面的版本号；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；页面脚本的测试用 `board/测试/假页面.py`（最小假 DOM）交给 node 跑，本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
+- 231 个测试（`test_build.py` 130 个、`test_serve.py` 47 个、`test_install.py` 9 个、`test_windows.py` 38 个、`test_plugin.py` 7 个——检查两份插件清单能解析、`skills` 和磁盘上有 `SKILL.md` 的员工目录、岗位名单一一对应，`plugin.json` 有 `version` 且等于 `更新记录.md` 最上面的版本号；`test_windows.py` 用 `ntpath` 和 mock 模拟 Windows 的路径判断、打开浏览器、任务 XML 和后台循环，并静态检查 `.ps1`，不能代替 Windows 实测；页面脚本的测试用 `board/测试/假页面.py`（最小假 DOM）交给 node 跑，本机没有 node 时跳过；`test_install.py` 用临时 HOME 和假 launchctl，不碰本机服务，没有 plutil 时跳过），状态卡都写在临时目录，不写 `board/看板.html`。`-B` 是为了不在仓库里留 `__pycache__`。
 - 测试数据由 `board/测试/生成测试数据.py` 生成到 `board/测试/数据/{normal,empty,done,crowded,mixed,layered,many}/`（`mixed` 同时有开发和运营卡，B34；`layered` 带新写法进展记录、`many` 有 20 个以上项目，B50），不要手改，改了生成脚本就重新生成。
 
 ## 不进仓库的文件（出处：`.gitignore` 注释）

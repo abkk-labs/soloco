@@ -54,6 +54,9 @@ LEAD = LEAD_ROLE[0]
 SECTORS = [(name, [r for r, _ in roles]) for name, roles in SECTOR_ROLES]  # [(板块名, [岗位名…])]，不含项目负责人
 STAGES = [LEAD] + [r for _, roles in SECTORS for r in roles]
 ROLE_INITIAL = dict([LEAD_ROLE] + [pair for _, roles in SECTOR_ROLES for pair in roles])
+# 当前环节写错 / 没写时报错后面跟的改法（B58）。例子取项目负责人和第一个板块的最后一个岗位（运维），不写死岗位名
+STAGE_HINT = f"当前环节只写岗位名（例如“{LEAD}”“{SECTORS[0][1][-1]}”）"
+STAGE_FIX = f"这里只写岗位名（例如“{LEAD}”“{SECTORS[0][1][-1]}”）；等你拍板的事写进“等你决定”，卡住的原因写进进展记录"
 
 
 def lead_sector(timeline: list[dict], project_sectors: set[str]) -> str:
@@ -173,7 +176,7 @@ def read_card(path: Path, source: str = "") -> Card:
     fe = card.field_errors
     missing = [key for key in REQUIRED if not fields.get(key)]
     if missing:
-        card.errors.append(f"缺少字段：{'、'.join(missing)}")
+        card.errors.append(f"缺少字段：{'、'.join(missing)}" + (f"。{STAGE_HINT}" if "当前环节" in missing else ""))
         fe.update((key, "缺失") for key in missing)
     if fields.get("当前环节") in LEGACY_STAGES:
         fields["当前环节"] = LEGACY_STAGES[fields["当前环节"]]
@@ -183,7 +186,7 @@ def read_card(path: Path, source: str = "") -> Card:
         fe["档位"] = "不在可选范围"
     # 已完成的任务不在任何人手上，当前环节写什么（“完成”“—”等）都放行（B29）；状态写错时不放行
     if stage and stage not in STAGES and status != "已完成":
-        card.errors.append(f"当前环节「{stage}」不是 {len(STAGES)} 个岗位之一")
+        card.errors.append(f"当前环节「{stage}」不是 {len(STAGES)} 个岗位之一。{STAGE_FIX}")
         fe["当前环节"] = "不是岗位之一"
     if status and status not in STATUSES:
         card.errors.append(f"状态 取值「{status}」不在可选范围内")
