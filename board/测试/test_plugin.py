@@ -88,5 +88,46 @@ class VersionTest(unittest.TestCase):
             self.assertNotIn("version", entry)
 
 
+class RoleCountTextTest(unittest.TestCase):
+    """B60：链接脚本头部注释（--help 打印的就是它）和安装说明里写的岗位数、岗位短名，
+    要和磁盘上的员工一致。加岗位时这几处容易漏改。"""
+
+    def setUp(self):
+        self.on_disk = {p.name[len("soloco-"):] for p in ROOT.glob("soloco-*") if p.is_dir()}
+
+    def header(self, name: str) -> str:
+        lines = (ROOT / "scripts" / name).read_text(encoding="utf-8-sig").splitlines()
+        out = []
+        for line in lines:
+            if not line.startswith("#"):
+                break
+            out.append(line)
+        return "\n".join(out)
+
+    def test_link_script_headers(self):
+        for name in ("link-skills.sh", "link-skills.ps1"):
+            head = self.header(name)
+            counts = re.findall(r"(\d+) 位", head)
+            self.assertTrue(counts, f"{name} 头部注释没写岗位数")
+            self.assertEqual({int(n) for n in counts}, {len(self.on_disk)}, name)
+            # 头部列的岗位短名：取“短名”那一行起的英文小写词，去掉示例里的命令和扩展名
+            start = head.index("岗位短名")
+            end = head.index("写错岗位名")
+            listed = set(re.findall(r"[a-z]+", head[start:end])) - {"sh"}
+            self.assertEqual(listed, self.on_disk, name)
+
+    def test_install_doc_role_count(self):
+        text = (ROOT / "安装说明.md").read_text(encoding="utf-8")
+        counts = re.findall(r"(\d+) 位员工", text)
+        self.assertTrue(counts, "安装说明.md 里没写岗位数")
+        self.assertEqual({int(n) for n in counts}, {len(self.on_disk)})
+        # “只用看板”字段表的“当前环节”一行：开头写的岗位数和列出的岗位个数都要对
+        row = re.search(r"^\s*\| 当前环节 \| (\d+) 个岗位之一：(.+?) \|$", text, flags=re.MULTILINE)
+        self.assertIsNotNone(row, "安装说明.md 字段表里找不到“当前环节”一行")
+        names = [n for n in re.split(r"[；/]", re.sub(r"(开发|运营)板块", "", row.group(2))) if n.strip()]
+        self.assertEqual(int(row.group(1)), len(self.on_disk))
+        self.assertEqual(len(names), len(self.on_disk))
+
+
 if __name__ == "__main__":
     unittest.main()

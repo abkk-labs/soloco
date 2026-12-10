@@ -3,12 +3,13 @@
 # 员工仓库是正本，技能目录里只放链接，改正本即生效。
 #
 # 用法：
-#   scripts/link-skills.sh                              链接全部 7 位员工到 Claude Code（~/.claude/skills）
+#   scripts/link-skills.sh                              链接全部 12 位员工到 Claude Code（~/.claude/skills）
 #   scripts/link-skills.sh <技能目录>                    链接到其他工具的技能目录
 #   scripts/link-skills.sh --only lead,qa               只链接列出的员工
 #   scripts/link-skills.sh --only lead,qa <技能目录>     两者组合
 #
-# --only 写岗位短名，逗号分隔：lead、pm、designer、architect、engineer、qa、ops。
+# --only 写岗位短名，逗号分隔。两个板块共 12 位：
+#   开发板块 lead、pm、designer、architect、engineer、qa、ops（lead 两个板块共用）；运营板块 user、content、campaign、data、review。
 # 写错岗位名时报错并列出可用名字，以非 0 退出，一个都不链接。
 # 目标已存在且不是链接时跳过并提示，不覆盖。
 set -euo pipefail

@@ -3,13 +3,14 @@
 # 目录联接不需要管理员，也不需要打开开发者模式；兼容 Windows 自带的 Windows PowerShell 5.1。
 #
 # 用法：
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\link-skills.ps1                          链接全部 7 位员工到 Claude Code（%USERPROFILE%\.claude\skills）
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\link-skills.ps1                          链接全部 12 位员工到 Claude Code（%USERPROFILE%\.claude\skills）
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\link-skills.ps1 <技能目录>                链接到其他工具的技能目录
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\link-skills.ps1 -Only lead,qa            只链接列出的员工
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\link-skills.ps1 -Only lead,qa <技能目录>  两者组合
 #
 # -ExecutionPolicy Bypass 只对这一次运行生效，不改系统的执行策略。-Only 也可以写成 --only、--only=lead,qa。
-# -Only 写岗位短名，逗号分隔：lead、pm、designer、architect、engineer、qa、ops（区分大小写，和 .sh 一致）。
+# -Only 写岗位短名，逗号分隔（区分大小写，和 .sh 一致）。两个板块共 12 位：
+#   开发板块 lead、pm、designer、architect、engineer、qa、ops（lead 两个板块共用）；运营板块 user、content、campaign、data、review。
 # 写错岗位名时报错并列出可用名字，以退出码 1 结束，一个都不链接；参数写法不对时退出码 2。
 # 目标已存在且不是链接（联接或符号链接）时跳过并提示，不覆盖。
 # 本文件按 UTF-8 带 BOM 保存：Windows PowerShell 5.1 读不带 BOM 的文件会按本地代码页解析，中文会乱。

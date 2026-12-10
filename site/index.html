@@ -52,7 +52,7 @@
 <div class="win-body">
 <div class="win-title">一个对话协调，</div>
 <div class="bub me">给官网加一个联系表单。</div>
-<div class="bub ai">定为“中”档：加一个页面上的功能，界面有变化。任务包写好了，先派给产品经理。</div>
+<div class="bub ai">定为“中”档：加一个页面上的功能，界面有变化。任务包写好了，我起一个子代理当产品经理。</div>
 <div class="bub ask">设计稿要你定一下：选 A 还是 B？</div>
 </div>
 </div>
@@ -63,7 +63,7 @@
 </div>
 <div class="right-col">
 <div class="win">
-<div class="win-bar"><span class="lights"><i></i><i></i><i></i></span><span class="av">工</span>执行者对话 · 工程师</div>
+<div class="win-bar"><span class="lights"><i></i><i></i><i></i></span><span class="av">工</span>工程师 · 子代理</div>
 <div class="win-body">
 <div class="win-title dim">别的对话干活。</div>
 <div class="bub me mono">先加载技能 soloco-engineer，按任务包执行。</div>
@@ -84,11 +84,16 @@
 <p class="os-note">只在 Claude Code 上实测过。macOS 验证过；Linux、Windows 还没有实测。运营板块是第一版，还没在真实运营工作里跑过。</p>
 </div>
 <div class="install" id="install">
-<div class="install-head"><span class="install-label"><span class="sq"></span>把这句话复制给 AI，它会带你装好</span>
-<button class="copy-btn" type="button" data-state="idle"><span class="ico" aria-hidden="true">⧉</span><span class="lbl">复制</span></button></div>
-<pre tabindex="0" aria-label="安装指令">帮我安装 SoloCo：先把 https://github.com/abkk-labs/soloco 克隆到本机（默认放在 ~/soloco；没有 git 就先告诉我怎么装），再按仓库里的 安装说明.md 一步步做，每一步做之前先告诉我要做什么。</pre>
-<p class="copy-msg" role="status" aria-live="polite"></p>
-<p class="install-foot">需要一个能在你电脑上执行命令的 AI 工具。网页上的聊天窗口执行不了命令，装不了。用 Claude Code 的，也可以在对话框里输入 /plugin marketplace add abkk-labs/soloco，再输入 /plugin install soloco@soloco，一次装上 12 位。</p>
+<div class="install-head"><span class="install-label"><span class="sq"></span>用 Claude Code：在对话框里一条一条输入</span></div>
+<div class="cmd-row"><pre tabindex="0" id="cmd-1" aria-label="安装指令第 1 条">/plugin marketplace add abkk-labs/soloco</pre><button class="copy-btn" type="button" data-state="idle" data-copy="cmd-1" data-kind="cmd" data-msg="msg-cmd" aria-describedby="cmd-1"><span class="ico" aria-hidden="true">⧉</span><span class="lbl">复制</span></button></div>
+<div class="cmd-row"><pre tabindex="0" id="cmd-2" aria-label="安装指令第 2 条">/plugin install soloco@soloco</pre><button class="copy-btn" type="button" data-state="idle" data-copy="cmd-2" data-kind="cmd" data-msg="msg-cmd" aria-describedby="cmd-2"><span class="ico" aria-hidden="true">⧉</span><span class="lbl">复制</span></button></div>
+<p class="copy-msg" id="msg-cmd" role="status" aria-live="polite"></p>
+<p class="install-foot">一次装上 12 位员工。装好后输入 /plugin，在 Marketplaces 里选中 soloco 打开自动更新（不开就收不到新版本），再新开一个对话。</p>
+<div class="install-head alt"><span class="install-label"><span class="sq"></span>用其他工具、或想改手册：把这句话复制给 AI</span>
+<button class="copy-btn" type="button" data-state="idle" data-copy="cmd-ai" data-kind="ai" data-msg="msg-ai" aria-describedby="cmd-ai"><span class="ico" aria-hidden="true">⧉</span><span class="lbl">复制</span></button></div>
+<pre tabindex="0" id="cmd-ai" aria-label="发给 AI 的安装那句话">帮我安装 SoloCo：先把 https://github.com/abkk-labs/soloco 克隆到本机（默认放在 ~/soloco；没有 git 就先告诉我怎么装），再按仓库里的 安装说明.md 一步步做，每一步做之前先告诉我要做什么。</pre>
+<p class="copy-msg" id="msg-ai" role="status" aria-live="polite"></p>
+<p class="install-foot">需要一个能在你电脑上执行命令的 AI 工具，网页上的聊天窗口装不了。</p>
 </div>
 </div>
 <p class="hero-cap">首屏对话是示意图。真实的对话内容由你用的 AI 工具决定。</p>
@@ -100,13 +105,13 @@
 <section class="sec" id="why" aria-labelledby="why-h">
 <div class="eyebrow"><span class="sq"></span>为什么要分开</div>
 <h2 id="why-h">一个窗口包办所有事，<span class="dim">越做越乱。</span></h2>
-<p class="lead sec-lead">上下文越长越容易被压缩，压缩会丢细节，后面的活就建立在丢了细节的记忆上。SoloCo 的做法：一个对话当协调者，派活给别的对话当执行者。</p>
+<p class="lead sec-lead">上下文越长越容易被压缩，压缩会丢细节，后面的活就建立在丢了细节的记忆上。SoloCo 的做法：一个对话当协调者，把活派给子代理去干，每个子代理只拿到自己那件事要的东西。</p>
 <div class="flow" role="img" aria-label="流程：你和项目负责人对话，项目负责人发任务包给各岗位执行，交付后由独立测试复核，项目负责人验收并更新状态卡，看板读取状态卡">
 <div class="flow-node"><span class="flow-chip"><span class="sq"></span>你</span></div>
 <div class="flow-edge"><span class="lbl"></span><span class="arr"><span class="desk-only">⇄</span><span class="mob-only">⇅</span></span></div>
 <div class="flow-node"><span class="flow-chip hot"><span class="sq acc"></span>项目负责人</span></div>
 <div class="flow-edge"><span class="lbl">任务包</span><span class="arr"><span class="desk-only">→</span><span class="mob-only">↓</span></span></div>
-<div class="flow-node"><span class="flow-chip"><span class="sq"></span>各岗位执行</span><span class="flow-sub">新对话 / 子代理</span></div>
+<div class="flow-node"><span class="flow-chip"><span class="sq"></span>各岗位执行</span><span class="flow-sub">子代理 / 新对话</span></div>
 <div class="flow-edge"><span class="lbl">交付</span><span class="arr"><span class="desk-only">→</span><span class="mob-only">↓</span></span></div>
 <div class="flow-node"><span class="flow-chip"><span class="sq"></span>测试复核</span><span class="flow-sub">独立子代理</span></div>
 <div class="flow-edge"><span class="lbl"></span><span class="arr"><span class="desk-only">→</span><span class="mob-only">↓</span></span></div>
@@ -154,14 +159,14 @@
 <div>
 <ol class="steps">
 <li class="ask"><span class="step-n" aria-hidden="true">1</span><div class="step-body"><div class="step-who"><span class="who">你</span><span class="ask-tag">问你</span></div><p><b>你说需求。</b>项目负责人判断是“中”档：加一个页面上的功能，界面有变化。</p></div></li>
-<li><span class="step-n" aria-hidden="true">2</span><div class="step-body"><div class="step-who"><span class="who">项目负责人 → 产品经理</span></div><p>项目负责人写任务包，派给产品经理（新对话）：写需求文档和设计任务书，每条功能带验收标准。</p></div></li>
+<li><span class="step-n" aria-hidden="true">2</span><div class="step-body"><div class="step-who"><span class="who">项目负责人 → 产品经理</span></div><p>项目负责人写任务包，自己起一个子代理当产品经理：写需求文档和设计任务书，每条功能带验收标准。</p></div></li>
 <li class="ask"><span class="step-n" aria-hidden="true">3</span><div class="step-body"><div class="step-who"><span class="who">设计师</span><span class="ask-tag">问你</span></div><p><b>设计师出稿。</b>需要你定稿时，项目负责人只问你这一件事。</p></div></li>
-<li><span class="step-n" aria-hidden="true">4</span><div class="step-body"><div class="step-who"><span class="who">工程师</span></div><p>设计确认后，派工程师（新对话）按设计稿实现，交付开发说明。</p></div></li>
-<li><span class="step-n" aria-hidden="true">5</span><div class="step-body"><div class="step-who"><span class="who">测试</span></div><p>项目负责人开一个独立的子代理当测试，按验收标准逐条测，出测试报告。</p></div></li>
+<li><span class="step-n" aria-hidden="true">4</span><div class="step-body"><div class="step-who"><span class="who">工程师</span></div><p>设计确认后，项目负责人起子代理当工程师，按设计稿实现，交回开发说明。</p></div></li>
+<li><span class="step-n" aria-hidden="true">5</span><div class="step-body"><div class="step-who"><span class="who">测试</span></div><p>工程师交回后，项目负责人另起一个独立的子代理当测试，按验收标准逐条测，出测试报告。</p></div></li>
 <li class="ask"><span class="step-n" aria-hidden="true">6</span><div class="step-body"><div class="step-who"><span class="who">项目负责人 → 运维</span><span class="ask-tag">问你</span></div><p>项目负责人看真实改动和测试报告，判“通过”。派运维部署前，先问你同不同意。</p></div></li>
 <li><span class="step-n" aria-hidden="true">7</span><div class="step-body"><div class="step-who"><span class="who">看板</span></div><p>每一步都会更新状态卡，你打开看板就知道表单做到哪了。</p></div></li>
 </ol>
-<p class="note-box">如果你的 AI 工具能自己开子对话或子代理，派活这步不用你动手；不能的话，你开个新对话，贴一句任务包路径就行。运营的活也这样走，比如一次老用户召回：数据运营圈人群、用户运营定触达计划、内容运营写话术、审核核对，导出名单和群发由你本人做。</p>
+<p class="note-box">派活和交接都由项目负责人起子代理完成，你不用在中间传话；你用的 AI 工具起不了子代理时，才需要你开个新对话，贴一句任务包路径。运营的活也这样走，比如一次老用户召回：数据运营圈人群、用户运营定触达计划、内容运营写话术、审核核对，导出名单和群发由你本人做。</p>
 </div>
 </div>
 </section>
@@ -250,7 +255,7 @@
 <a class="btn-dark" href="https://github.com/abkk-labs/soloco">在 GitHub 上看</a>
 <a class="btn-line" href="https://github.com/abkk-labs/soloco/blob/main/CONTRIBUTING.md">怎么参与 →</a>
 </div>
-<a class="back-top" href="#top">还没装？回到顶部复制安装那句话 ↑</a>
+<a class="back-top" href="#top">还没装？回到顶部看怎么装 ↑</a>
 </div>
 </section>
 

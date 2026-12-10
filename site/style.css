@@ -235,6 +235,10 @@ code { font-family: var(--mono); }
   color: rgba(255,255,255,.75);
 }
 .install-label .sq { background: #ff9500; }
+.install-head.alt { margin-top: 20px; }
+.cmd-row { display: flex; align-items: center; gap: 10px; }
+.cmd-row + .cmd-row { margin-top: 8px; }
+.cmd-row pre { flex: 1; min-width: 0; }
 .copy-btn {
   appearance: none; border: 0; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
