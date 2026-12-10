@@ -1022,15 +1022,117 @@ class LayoutStateTest(PageBase):
         self.assertEqual(r["log"]["focus"][-1], {"k": "card-" + str(cards[0].path), "ps": True})  # 回到原来的卡，不滚页面
 
     def test_wide_detail_floats_without_scrim(self):
-        """B54：≥ 1200 详情浮在中间内容上，不加遮罩、中间不 inert；卡片墙末尾留出浮层宽度（pad），关详情后保留到换视图。"""
+        """B54：≥ 1200 详情浮在中间内容上，不加遮罩、中间不 inert；卡片墙末尾留出浮层宽度（pad），关详情后去掉（B56）。"""
         r = 假页面.run_page(self, self.model([self.card("a", 任务="甲", 当前环节="运维"), self.card("b", 任务="乙", 当前环节="测试")]),
                          "click($('.vbtn[data-v=\"stages\"]'));click(byText('a.card','甲'));"
                          "var o={role:$('.det').getAttribute('role'),inert:$('.mid').hasAttribute('inert'),scrim:!!$('.scrim'),app:app.className};"
                          "click(byText('a.card','乙'));o.t=txt($('.dtitle'));o.on=txt($('.card.on .ctitle'));"
                          "key('Escape');o.closed=app.className;click($('.vbtn[data-v=\"overview\"]'));o.after=app.className;return o;")
         self.assertEqual(r["r"], {"role": "complementary", "inert": False, "scrim": False, "app": "app has-sel pad",
-                                  "t": "乙", "on": "乙", "closed": "app pad", "after": "app"})
+                                  "t": "乙", "on": "乙", "closed": "app", "after": "app"})
         self.assertEqual(r["log"]["scrollInto"], [])  # 不再用 scrollIntoView（它会把整列滚进视野，可能仍被浮层挡住）
+
+    # B56：关详情时卡片墙滚回打开前的横向位置再去掉末尾空白。假 DOM 没有排版，这里手工给 scrollWidth / clientWidth，
+    # 并用 getComputedStyle 假装空白宽 410、列间距 8（去掉空白后最右处 = 2000 - 800 - 418 = 782）。
+    # 打开后直接改 scrollLeft = 程序自己的滚动（模拟打开时自动把卡滚出来，或滚到一半）；USER = 一次横向滚轮，之后墙真的滚了（scroll 事件）。
+    # 假 DOM 不会自己发 scroll / scrollend：ev(类型, 属性) 交给 app 上的监听，dev(类型) 交给 document 上的监听。
+    UNPAD = ("window.getComputedStyle=function(e,p){return p?{width:'410px'}:{columnGap:'8px'};};"
+             "function ev(t,o){o=o||{};o.target=o.target||w;(app._L[t]||[]).forEach(function(f){f(o);});}"
+             "function dev(t){(LD[t]||[]).forEach(function(f){f({});});}"
+             "function wheel(el){ev('wheel',{target:el,deltaX:30,shiftKey:false});}"
+             "click($('.vbtn[data-v=\"stages\"]'));var w=$('.wall');w.scrollWidth=2000;w.clientWidth=800;w.scrollLeft=STARTX;"
+             "click(byText('a.card','甲'));var o={open:app.className};USERw.scrollLeft=OPENX;")
+
+    def unpad(self, start, during, close, reduce, user=False, more=""):
+        steps = (self.UNPAD.replace("STARTX", str(start)).replace("OPENX", str(during)).replace("USER", "wheel(w);ev('scroll');" if user else "")
+                 + more + close + "o.now=app.className;o.x=w.scrollLeft;await tick(1000);o.end=app.className;o.x2=w.scrollLeft;return o;")
+        return 假页面.run_page(self, self.model([self.card("a", 任务="甲", 当前环节="运维")]), steps, reduce=reduce)["r"]
+
+    def test_close_restores_wall_and_drops_pad_reduced(self):
+        # 减少动态效果：打开时自动滚到 582，关的同时直接回到打开前的 120，空白立刻去掉
+        r = self.unpad(120, 582, "key('Escape');", True)
+        self.assertEqual((r["open"], r["now"], r["x"], r["end"], r["x2"]), ("app has-sel pad", "app", 120, "app", 120))
+
+    def test_close_smooth_then_drop_pad(self):
+        # 正常：按 × 关闭，先平滑滚回 0（假 DOM 的 scrollTo 立刻到位、没有 scrollend），滚完（兜底计时）才去掉空白
+        r = self.unpad(0, 582, "click($('.dx'));", False)
+        self.assertEqual((r["now"], r["x"], r["end"], r["x2"]), ("app pad", 0, "app", 0))
+        r = self.unpad(120, 120, "click($('.dx'));", False)  # 不用滚：空白立刻去掉
+        self.assertEqual((r["now"], r["end"], r["x2"]), ("app", "app", 120))
+
+    def test_close_during_auto_scroll_goes_back(self):
+        # 返工 1 问题 1：打开后自动滚动才走到一半（318）就关：不算用户滚过，回到打开前的 0
+        r = self.unpad(0, 318, "key('Escape');", False)
+        self.assertEqual((r["x"], r["end"], r["x2"]), (0, "app", 0))
+        r = self.unpad(0, 318, "key('Escape');", True)
+        self.assertEqual((r["x"], r["end"]), (0, "app"))
+
+    def test_close_user_scrolled_clamped(self):
+        # 打开期间用户自己滚到 1000（超过去掉空白后的最右处 782）：停在 782，不回打开前的 120
+        r = self.unpad(120, 1000, "key('Escape');", True, user=True)
+        self.assertEqual((r["x"], r["end"]), (782, "app"))
+        r = self.unpad(120, 300, "key('Escape');", True, user=True)  # 用户滚到的位置在范围内：留在原处
+        self.assertEqual((r["x"], r["end"]), (300, "app"))
+        r = self.unpad(120, 300, "key('Escape');", True, more="ev('wheel',{deltaX:0,shiftKey:false});ev('scroll');")
+        self.assertEqual(r["x"], 120)  # 纵向滚轮（没有横向分量）不算横向滚过
+
+    def test_user_scroll_needs_real_scroll(self):
+        """B56 返工 2：用户操作只算预备，之后墙真的滚了才算“用户滚过”。"""
+        cases = [
+            ("ev('pointerdown',{pointerType:'mouse'});dev('pointerup');", 120),          # 点空白处 / 按下滚动条不拖：没滚，回打开前
+            ("ev('pointerdown',{pointerType:'mouse'});ev('scroll');dev('pointerup');", 300),  # 拖滚动条：按住期间滚了
+            ("ev('pointerdown',{pointerType:'mouse'});dev('pointerup');ev('scroll');", 300),  # 松开后 150ms 内收到最后一次 scroll
+            ("ev('wheel',{deltaX:0,shiftKey:true});", 120),                             # Shift 滚轮但没滚动
+            ("ev('keydown',{key:'ArrowLeft',target:$('a.card')});", 120),                # 方向键但没滚动（比如已经到头）
+            ("ev('keydown',{key:'ArrowLeft',target:$('a.card')});ev('scroll');", 300),   # 方向键滚了
+            ("ev('touchstart');dev('touchend');ev('scroll');", 300),                     # 手指甩一下，抬起后惯性滚动
+            ("ev('touchstart');dev('touchend');", 120),                                  # 手指点一下
+            ("ev('scroll');", 120),                                                      # 没有任何用户操作的滚动（程序滚的）
+            ("key('Tab');ev('scroll');", 300),                                           # Tab 把焦点移到被挡住的卡，浏览器滚了墙
+            ("key('Tab');", 120),                                                        # Tab 但墙没滚
+        ]
+        for more, want in cases:
+            with self.subTest(more=more):
+                r = self.unpad(120, 300, "key('Escape');", True, more=more)
+                self.assertEqual((r["x"], r["end"]), (want, "app"))
+
+    def test_program_scroll_vs_user_takeover(self):
+        """B56 返工 2：打开时程序自己把卡滚出来（prog）期间的 scroll 不算用户；滚完位置不是目标、又刚有用户操作，才算被用户接管。
+        这里给卡片、卡片墙、浮层假的位置，让打开时真的要滚 66（目标 66）。"""
+        geo = ("var gb=P.getBoundingClientRect;P.getBoundingClientRect=function(){var c=this.getAttribute('class')||'';"
+               "if(/(^| )card( |$)/.test(c))return {left:900,right:1084,top:0,bottom:100,width:184,height:100};"
+               "if(/(^| )wall( |$)/.test(c))return {left:0,right:1144,top:0,bottom:300,width:1144,height:300};"
+               "if(/(^| )det( |$)/.test(c))return {left:1030,right:1430,top:10,bottom:890,width:400,height:880};return gb.call(this);};")
+        cases = [
+            # 程序滚动途中按了方向键（墙已到头，没接管），scroll 照来、最后停在目标：不算用户，关后回 0
+            ("ev('keydown',{key:'ArrowLeft',target:$('a.card')});ev('scroll');ev('scrollend');", 0),
+            # 程序滚动途中用户滚轮接管，停在 30（不是目标 66）：算用户，关后留在 30
+            ("ev('wheel',{deltaX:-30});w.scrollLeft=30;ev('scroll');ev('scrollend');", 30),
+            # 程序滚动途中点了空白处，没接管：不算
+            ("ev('pointerdown',{pointerType:'mouse'});dev('pointerup');ev('scroll');ev('scrollend');", 0),
+            # 程序滚完以后用户再滚：算
+            ("ev('scrollend');ev('wheel',{deltaX:-30});w.scrollLeft=40;ev('scroll');", 40),
+        ]
+        for more, want in cases:
+            with self.subTest(more=more):
+                steps = (geo + self.UNPAD.replace("STARTX", "0").replace("USER", "").replace("w.scrollLeft=OPENX;", "")
+                         + "o.auto=w.scrollLeft;" + more + "key('Escape');o.x=w.scrollLeft;return o;")
+                r = 假页面.run_page(self, self.model([self.card("a", 任务="甲", 当前环节="运维")]), steps, reduce=True)["r"]
+                self.assertEqual((r["auto"], r["x"]), (66, want))
+
+    def test_reopen_during_close_keeps_pad(self):
+        steps = (self.UNPAD.replace("STARTX", "120").replace("OPENX", "120").replace("USER", "") + "click($('.dx'));click(byText('a.card','甲'));"
+                 "await tick(1000);return app.className;")
+        r = 假页面.run_page(self, self.model([self.card("a", 任务="甲", 当前环节="运维")]), steps)["r"]
+        self.assertEqual(r, "app has-sel pad")  # 滚回途中又打开：兜底计时到了也不去掉空白
+
+    def test_reopen_during_close_keeps_original_start(self):
+        # 返工 1 问题 2：起点 0，开（自动滚到 582）→ 关（滚回途中停在 200）→ 又开（自动滚到 8）→ 关：回到最初的 0，不是半路的 200
+        steps = (self.UNPAD.replace("STARTX", "0").replace("OPENX", "582").replace("USER", "")
+                 + "click($('.dx'));w.scrollLeft=200;click(byText('a.card','甲'));w.scrollLeft=8;key('Escape');"
+                   "o.x=w.scrollLeft;await tick(1000);o.end=app.className;o.x2=w.scrollLeft;return o;")
+        r = 假页面.run_page(self, self.model([self.card("a", 任务="甲", 当前环节="运维")]), steps)["r"]
+        self.assertEqual((r["x"], r["end"], r["x2"]), (0, "app", 0))
 
     def test_reveal_delta(self):
         """选中卡挪到浮层左边要滚的量：[a,b] 挪进 [lo,hi]，放不下时起点对齐 lo。"""

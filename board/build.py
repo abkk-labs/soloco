@@ -1264,7 +1264,7 @@ function view(S,D,v){var P=prep(D),body;
   if(S.view==='overview')body=overview(S,D,P);else if(S.view==='done')body=doneView(S,D,P);else if(S.view==='errors')body=errorsView(S,D,P);else body=wallView(S,D,P);
   var cur=S.view==='project'?S.proj:{overview:'总览',stages:'按环节',done:'已完成',errors:'格式有误'}[S.view];
   var hide=v.overlay&&S.sel?{inert:true,'aria-hidden':'true'}:{};
-  // pad：卡片墙末尾留出浮层宽度的空白（打开过详情后保留到换视图 / 换项目，关详情时滚动位置不会被挤回去）
+  // pad：卡片墙末尾留出浮层宽度的空白。详情开着时有；关详情时先把卡片墙滚回去，滚完才去掉（B56，见页面脚本 unpad）
   return h('div',{id:'app','class':'app'+(S.sel?' has-sel':'')+(S.sel||S.pad?' pad':''),'data-view':S.view},[
     sideView(S,D,P,v),railView(S,D,P,v),
     h('main',{'class':'mid',inert:hide.inert,'aria-hidden':hide['aria-hidden']},[
@@ -1325,7 +1325,7 @@ PAGE_JS = r"""(function(){
 /*@THEME@*/
 var D=JSON.parse(document.getElementById('board-data').textContent),LIVE=D.mode==='live',K='__KEY__';
 var app=document.getElementById('app'),body=document.body;
-var S={view:'overview',proj:null,sel:null,exp:{},range:'10',pdone:false,det:null,opener:null,pad:false},checked=D.now.slice(11),seq=0,pj=null;
+var S={view:'overview',proj:null,sel:null,exp:{},range:'10',pdone:false,det:null,opener:null,pad:false,wsl:{},wuser:{},wto:{}},checked=D.now.slice(11),seq=0,pj=null;
 var mqO=window.matchMedia('(max-width:1199.98px)'),mqN=window.matchMedia('(max-width:899.98px)'),mqR=window.matchMedia('(prefers-reduced-motion: reduce)');
 function hasProj(n){return D.projects.some(function(p){return p.name===n;});}
 try{var s=JSON.parse(localStorage.getItem(K)||'{}')||{};
@@ -1367,7 +1367,12 @@ function loadDetail(path,refresh){if(!LIVE)return;var my=++seq;
   .catch(function(){if(my!==seq||S.sel!==path)return;if(!refresh){S.det={path:path,state:'offline'};render();}});}
 function byKey(k){if(!k)return null;var els=app.querySelectorAll('[data-k]');for(var i=0;i<els.length;i++)if(els[i].getAttribute('data-k')===k)return els[i];return null;}
 function shown(el){return !!(el&&el.getClientRects().length);}
-function open(path,el,restore){var was=S.sel;if(urlCard()!==path)dropUrlCard();S.sel=path;S.pad=true;S.opener=el?el.getAttribute('data-k'):null;
+// 打开前记下各卡片墙的横向位置（wsl），关闭时滚回去。wuser 记哪面墙在详情开着时被用户自己滚过，判断见下面“用户滚动”一段。
+// 关闭的滚回还没走完（pad 还在）又打开：沿用那次关闭要回到的位置（wto），不在半路重新记。
+function wallPos(){var o={};[].forEach.call(app.querySelectorAll('.wall'),function(w){o[w.getAttribute('data-k')]=w.scrollLeft;});return o;}
+function open(path,el,restore){var was=S.sel;if(urlCard()!==path)dropUrlCard();
+  if(!was){var cur=wallPos(),k;if(S.pad){for(k in S.wto)cur[k]=S.wto[k];}S.wsl=cur;S.wuser={};S.wto={};padSeq++;}
+  S.sel=path;S.pad=true;S.opener=el?el.getAttribute('data-k'):null;
   if(was!==path)loadDetail(path,false);render();
   var det=app.querySelector('.det'),db=app.querySelector('.dbody'),ov=mqO.matches,rm=mqR.matches||restore;
   if(was!==path&&db)db.scrollTop=0;
@@ -1381,10 +1386,24 @@ function detLeft(det){var x=det.offsetLeft;return typeof x==='number'?app.getBou
 function reveal(c,det,rm){var b=rm?'auto':'smooth',r=c.getBoundingClientRect(),w=c.closest('.wall'),sc=scroller(),dx=0,dy=0,wr,sr;
   if(w){wr=w.getBoundingClientRect();dx=revealDelta(r.left,r.right,wr.left,det?Math.min(wr.right,detLeft(det)-12):wr.right);}
   if(sc&&sc.contains(c)){sr=sc.getBoundingClientRect();dy=revealDelta(r.top,r.bottom,sr.top+8,sr.bottom-8);}
-  if(Math.abs(dx)>=1)w.scrollTo({left:w.scrollLeft+dx,behavior:b});
+  if(Math.abs(dx)>=1){var to=Math.max(0,Math.min(w.scrollLeft+dx,w.scrollWidth-w.clientWidth));if(Math.abs(to-w.scrollLeft)>=1){prog(w,to);w.scrollTo({left:to,behavior:b});}}
   if(Math.abs(dy)>=1)sc.scrollTo({top:sc.scrollTop+dy,behavior:b});}
+// 卡片墙末尾空白占的宽度（::after 的宽 + 列间距）；窄屏空白不显示，宽度算不出就当 0
+function padW(w){if(!window.getComputedStyle)return 0;var a=parseFloat(window.getComputedStyle(w,'::after').width);return a>0?a+(parseFloat(window.getComputedStyle(w).columnGap)||0):0;}
+// 关详情（B56）：每面卡片墙滚回打开前的位置（打开期间用户自己滚过就留在原处），都不超过去掉空白后的最右处；
+// 滚完再去掉空白，横向滚动范围恢复，画面不跳。减少动态效果时直接回去。纵向不动。
+var padSeq=0;
+function unpad(){if(!S.pad)return;var tok=++padSeq,rm=mqR.matches,left=0,timer=0;
+  function fin(){if(tok!==padSeq||S.sel||!S.pad)return;clearTimeout(timer);S.pad=false;render();}
+  [].forEach.call(app.querySelectorAll('.wall'),function(w){var k=w.getAttribute('data-k'),cur=w.scrollLeft,max=Math.max(0,w.scrollWidth-w.clientWidth-padW(w)),
+      to=(k in S.wsl)&&!S.wuser[k]?S.wsl[k]:cur;to=Math.min(to,max);S.wto[k]=to;
+    if(Math.abs(to-cur)<1)return;
+    if(rm){w.scrollLeft=to;return;}
+    // 打开时的自动滚动可能还在走：先原地停住（instant），再平滑滚回，免得浏览器带着原来的速度先往右冲一段再折回
+    prog(w,to);w.scrollTo({left:cur,behavior:'instant'});left++;w.addEventListener('scrollend',function on(){w.removeEventListener('scrollend',on);if(--left<=0)fin();});w.scrollTo({left:to,behavior:'smooth'});});
+  if(!left)fin();else timer=setTimeout(fin,900);}  // 没有 scrollend 事件的浏览器靠兜底计时
 function close(){if(!S.sel)return;var path=S.sel,det=app.querySelector('.det'),inP=det&&det.contains(document.activeElement),ov=mqO.matches;
-  S.sel=null;S.det=null;seq++;dropUrlCard();render();
+  S.sel=null;S.det=null;seq++;dropUrlCard();render();unpad();
   if(!(inP||ov))return;var o=byKey(S.opener);
   if(!shown(o)){o=null;var as=app.querySelectorAll('[data-path]');for(var i=0;i<as.length;i++)if(as[i].tagName==='A'&&as[i].getAttribute('data-path')===path&&shown(as[i])){o=as[i];break;}}
   if(!o){o=app.querySelector('.ct');if(o)o.setAttribute('tabindex','-1');}
@@ -1410,6 +1429,35 @@ document.addEventListener('click',function(e){var t=e.target.closest&&e.target.c
   else if(act==='retry'&&S.sel){loadDetail(S.sel,false);render();}
   else if(act==='copy')copy(t);});
 document.addEventListener('keydown',function(e){if(e.key!=='Escape'||!S.sel)return;e.preventDefault();close();});
+// ---- 用户滚动（B56 返工 2）：详情开着时，卡片墙“真的滚了”而且“是用户滚的”才记 wuser。
+// 1. 用户操作只“预备”（arm），不直接算：横向滚轮 / Shift 滚轮（之后 400ms）、焦点在墙里按方向键 / Home / End / PageUp / PageDown（600ms）、
+//    在墙上按下鼠标或触控笔（按住期间 + 松开后 150ms，拖滚动条就在这段里）、手指按在墙上（按住期间 + 抬起后 1.5 秒惯性）、
+//    按 Tab（所有墙 600ms，焦点移到被挡住的卡时浏览器会滚墙）。
+//    点一下空白处、按下滚动条不拖、Shift 滚轮但没滚动，都只有预备、没有滚动，不算。
+// 2. 程序自己发起的滚动（打开时把卡滚出来、关闭时滚回）记成 prog（目标位置），进行中的 scroll 事件一律不算；
+//    滚完（scrollend）时位置不是目标、而且 1.5 秒内有过用户操作（或还按着），说明中途被用户接管，算用户滚过。
+//    用户操作不直接结束 prog：比如墙已经到头时按方向键，程序的滚动还会继续走，不能把它算成用户的。
+// 3. 预备期间、没有 prog 时墙发生 scroll，记 wuser。
+var WS={};
+function wsOf(k){return WS[k]||(WS[k]={arm:0,last:0,down:false,to:null,t:0});}
+function armed(s){return s.down||Date.now()<=s.arm;}
+function wallKey(e){var w=e.target&&e.target.closest&&e.target.closest('.wall');return w&&app.contains(w)?w.getAttribute('data-k'):null;}
+function prog(w,to){var s=wsOf(w.getAttribute('data-k'));s.to=to;clearTimeout(s.t);s.t=setTimeout(function(){s.to=null;},1500);}  // 没有 scrollend 的浏览器靠兜底计时结束
+function arm(e,ms){var k=wallKey(e);if(!k)return;var s=wsOf(k),n=Date.now();s.last=n;s.arm=Math.max(s.arm,n+ms);}
+function press(e){var k=wallKey(e);if(k){var s=wsOf(k);s.down=true;s.last=Date.now();}}
+app.addEventListener('wheel',function(e){if(e.deltaX!==0||e.shiftKey)arm(e,400);},{passive:true});
+app.addEventListener('keydown',function(e){if(/^(ArrowLeft|ArrowRight|Home|End|PageUp|PageDown)$/.test(e.key))arm(e,600);});
+// Tab 把焦点移到墙里被挡住的卡时，浏览器会把墙滚过去：Tab 按下时所有墙都预备（焦点可能从墙外进来）
+document.addEventListener('keydown',function(e){if(e.key!=='Tab')return;var n=Date.now();[].forEach.call(app.querySelectorAll('.wall'),function(w){var s=wsOf(w.getAttribute('data-k'));s.last=n;s.arm=Math.max(s.arm,n+600);});});
+app.addEventListener('pointerdown',function(e){if(e.pointerType!=='touch')press(e);});
+app.addEventListener('touchstart',press,{passive:true});
+function release(ms){return function(){var n=Date.now();for(var k in WS)if(WS[k].down){WS[k].down=false;WS[k].last=n;WS[k].arm=Math.max(WS[k].arm,n+ms);}};}
+document.addEventListener('pointerup',release(150));document.addEventListener('pointercancel',release(150));
+document.addEventListener('touchend',release(1500));document.addEventListener('touchcancel',release(1500));
+app.addEventListener('scroll',function(e){var w=e.target;if(!S.sel||!w||!w.classList||!w.classList.contains('wall'))return;var s=wsOf(w.getAttribute('data-k'));
+  if(s.to===null&&armed(s))S.wuser[w.getAttribute('data-k')]=true;},true);
+app.addEventListener('scrollend',function(e){var w=e.target;if(!w||!w.classList||!w.classList.contains('wall'))return;var k=w.getAttribute('data-k'),s=wsOf(k);
+  if(s.to===null)return;if(S.sel&&Math.abs(w.scrollLeft-s.to)>1&&(s.down||Date.now()-s.last<1500))S.wuser[k]=true;s.to=null;clearTimeout(s.t);},true);
 function onMq(){render();}
 [mqO,mqN].forEach(function(m){if(m.addEventListener)m.addEventListener('change',onMq);else if(m.addListener)m.addListener(onMq);});
 render();
