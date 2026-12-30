@@ -251,8 +251,10 @@ class RenderTest(PageBase):
     def test_localstorage_only_three_choices(self):
         out = self.render([self.card("a")])
         script = out.split('id="board-data">', 1)[1].split("<script>", 1)[1]
-        # 两处写入：视图 / 项目 / 已完成范围存在 soloco-board，主题单独存在 soloco-board-theme（B26）
-        self.assertEqual(script.count("localStorage.setItem"), 2)
+        # 三处写入：视图 / 项目 / 已完成范围存在 soloco-board，主题单独存在 soloco-board-theme（B26），
+        # 被隐藏的项目名存在 soloco-board-hidden（B63，只在点开关时写，见 test_hidden.py）
+        self.assertEqual(script.count("localStorage.setItem"), 3)
+        self.assertEqual(script.count("localStorage.setItem(HK,"), 1)
         self.assertEqual(script.count("localStorage.setItem(K,"), 1)
         self.assertIn("localStorage.setItem('soloco-board-theme',t)", script)
         r = 假页面.run_page(self, self.model([self.card("a"), self.card("b", 状态="已完成")]),
@@ -1688,7 +1690,7 @@ class ThemeTest(PageBase):
         # fg4 只留给图形和禁用的控件，不再给文字用
         css = build.CSS
         for rule in re.findall(r"([^{}]+)\{([^{}]*color:var\(--fg4\)[^{}]*)\}", css):
-            self.assertRegex(rule[0].strip(), r"pj-arr\[aria-disabled", rule)
+            self.assertRegex(rule[0].strip(), r"pj-arr\[aria-disabled|^\.tb\[aria-disabled=.true.\]$", rule)
 
 
 if __name__ == "__main__":

@@ -87,6 +87,7 @@ TIERS = ["小", "中", "大"]
 REQUIRED = ["项目", "任务", "档位", "当前环节", "状态", "返工次数", "等你决定", "更新时间"]
 TIME_FORMAT = "%Y-%m-%d %H:%M"
 STORAGE_KEY = "soloco-board"
+HIDDEN_KEY = "soloco-board-hidden"  # 自己选要看哪些项目（B63）：只存被隐藏的项目名列表（JSON 数组）
 THEME_KEY = "soloco-board-theme"  # 只存手动选的主题：light / dark；没有就是浅色，不跟随系统（B26，B27 改默认浅色）
 
 
@@ -700,7 +701,7 @@ def render(cards: list[Card], bad: list[Card], config: dict, now: datetime, miss
 
 def page_html(data_json: str) -> str:
     script = (PAGE_JS.replace("/*@CORE@*/", CORE_JS).replace("/*@PJ@*/", PJ_JS).replace("/*@THEME@*/", THEME_JS)
-              .replace("__KEY__", STORAGE_KEY).replace("__TK__", THEME_KEY).replace("__POLL__", str(POLL_MS)))
+              .replace("__KEY__", STORAGE_KEY).replace("__HK__", HIDDEN_KEY).replace("__TK__", THEME_KEY).replace("__POLL__", str(POLL_MS)))
     return (
         '<!DOCTYPE html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
         f'<title>SoloCo 看板</title>{FAVICON_LINK}<style>{THEME_CSS}{CSS}</style>'
@@ -767,8 +768,23 @@ button{font:inherit;color:inherit;margin:0}a{color:inherit;text-decoration:none}
 .pill.sm{min-width:16px;height:16px;padding:0 5px;border-radius:8px;font-size:10px}
 .pill.w{background:var(--ask-bg);color:var(--ask-ink)}.pill.s{background:var(--red-bg);color:var(--red-ink)}
 .c3{color:var(--fg3);font-variant-numeric:tabular-nums}
-.plh{flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 18px 6px;font-size:11px;font-weight:600;color:var(--fg3)}
-.plist{flex:1;min-height:0;overflow:auto;padding:0 8px 12px;display:flex;flex-direction:column;gap:1px}
+.plh{flex:none;display:flex;align-items:center;gap:6px;padding:0 18px 6px;font-size:11px;font-weight:600;color:var(--fg3)}
+.plb{appearance:none;border:0;background:transparent;cursor:pointer;height:20px;padding:0 6px;margin:-4px -6px -4px 0;border-radius:6px;font-size:11px;font-weight:500;color:var(--fg3)}
+.plb:hover,.plb.on{background:var(--sel);color:var(--fg)}
+/* B63：项目列表按内容高度排，放不下才滚；“已隐藏 N 个”紧跟在列表后面、不跟着滚，下面的空白归 .phw */
+.plist{flex:0 1 auto;min-height:0;overflow:auto;padding:0 8px 4px;display:flex;flex-direction:column;gap:1px}
+.phw{flex:1 0 auto;display:flex;flex-direction:column;padding:0 8px 8px}
+.phid{appearance:none;border:0;background:transparent;cursor:pointer;flex:none;display:flex;align-items:center;gap:7px;height:30px;padding:0 10px 0 24px;border-radius:8px;font-size:12px;font-weight:500;color:var(--fg3);text-align:left}
+.phid:hover,.phid.on{background:var(--sel);color:var(--fg)}
+/* 入口上“隐藏的项目里有 N 件等你决定”的提示：宽左栏和窄屏是入口后面占位置的一行小字（出现时把下面的内容推开，不盖住别的东西）；
+   收窄左栏放不下，是按钮右侧的气泡（在按钮这一行，盖不到下面的格式有误按钮）。键盘聚焦时出现；悬停只在有鼠标的设备上生效，触屏点完不残留。
+   宽左栏这一行的位置一直留着（visibility），不然项目多、列表占满时它一出现入口就被顶上去，鼠标底下的入口跑了、提示又消失，来回闪 */
+.hid{position:relative}
+.htip{display:none;font-size:11px;font-weight:400;line-height:1.4;color:var(--fg3)}
+.phw .htip{display:block;visibility:hidden;padding:2px 10px 0 24px}
+.rsel .htip{position:absolute;z-index:35;left:100%;top:0;margin-left:6px;white-space:nowrap;padding:4px 8px;border-radius:6px;background:var(--inv-bg);color:var(--inv-fg);font-size:12px;pointer-events:none;box-shadow:var(--sh-seg)}
+.hid:focus-visible .htip,.hid:focus-visible~.htip{display:block;visibility:visible}
+@media (hover:hover){.hid:hover .htip,.hid:hover~.htip{display:block;visibility:visible}}
 .pblk{display:flex;flex-direction:column;flex:none}
 .prow{display:flex;align-items:center;border-radius:8px}.prow:hover,.prow.on{background:var(--sel)}
 .pexp{appearance:none;border:0;background:transparent;cursor:pointer;width:22px;height:32px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:6px;padding:0}
@@ -805,6 +821,8 @@ button{font:inherit;color:inherit;margin:0}a{color:inherit;text-decoration:none}
 .rproj.two{font-size:12px}.rproj.on{box-shadow:0 0 0 1.5px var(--fg2)}.rproj:disabled{cursor:default;color:var(--red-ink)}
 .rpd{position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 2px var(--side)}
 .rerr{appearance:none;border:0;cursor:pointer;flex:none;width:40px;height:26px;border-radius:7px;background:var(--red-bg);color:var(--red-ink);font-size:11px;font-weight:700;padding:0}
+.rsel{appearance:none;border:0;cursor:pointer;flex:none;width:48px;height:26px;border-radius:7px;background:transparent;color:var(--fg3);font-size:11px;font-weight:500;padding:0;white-space:nowrap}
+.rsel:hover,.rsel.on{background:var(--sel);color:var(--fg)}.rsel .rdot{top:2px;right:2px}
 .thm{appearance:none;border:0;cursor:pointer;flex:none;width:36px;height:36px;border-radius:9px;background:transparent;color:var(--fg2);display:flex;align-items:center;justify-content:center;padding:0}
 .thm:hover{background:var(--sel)}
 .thm i{width:14px;height:14px;border-radius:50%;border:1.5px solid currentColor;box-sizing:border-box;background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
@@ -965,6 +983,19 @@ html,.sc,.dbody,.plist,.wall{overflow-anchor:none}
 .raw{margin:0;padding:10px 12px;background:var(--bg);border-radius:8px;font:12px/1.6 ui-monospace,'SF Mono',Menlo,monospace;color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere}
 .tb{appearance:none;border:0;background:transparent;border-radius:6px;padding:5px 6px;font-size:12px;font-weight:500;color:var(--blue-t);cursor:pointer;white-space:nowrap}
 .tb:hover{background:var(--blue-a)}
+.tb[aria-disabled="true"]{color:var(--fg4);cursor:default;background:transparent}
+.snote{font-size:12px;color:var(--fg3);padding:0 4px;margin-top:-2px}
+.srow{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:8px 10px 8px 14px;border-top:1px solid var(--line)}.srow:first-child{border-top:0}
+.sl{display:flex;align-items:center;gap:8px;flex:1 1 160px;min-width:0;font-size:13px;font-weight:500}
+.smeta{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;font-size:12px;color:var(--fg3);font-variant-numeric:tabular-nums}
+.srow.off .sl{color:var(--fg3)}.srow.off .sq16{opacity:.5}
+.sw{appearance:none;border:0;background:transparent;cursor:pointer;flex:none;display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 6px 0 8px;border-radius:8px;font-size:12px;font-weight:500;color:var(--fg2)}
+.sw:hover{background:var(--sel)}.sw[aria-checked="false"]{color:var(--fg3)}
+.sw i{width:30px;height:18px;border-radius:9px;background:var(--fg4);position:relative;flex:none;transition:background .15s}
+.sw i::after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--card);box-shadow:var(--sh-seg);transition:transform .15s}
+.sw[aria-checked="true"] i{background:var(--blue)}.sw[aria-checked="true"] i::after{transform:translateX(12px)}
+.hello .tb{margin-top:6px}
+.dcrumb.nb{cursor:default}.dcrumb.nb:hover{background:transparent;color:var(--fg3)}
 .skel{display:flex;flex-direction:column;gap:10px}.skel i{display:block;height:10px;border-radius:4px;background:var(--line)}.skel i:first-child{height:58px;border-radius:10px}
 .dstate{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:12px 0}
 .dstate b{font-size:15px}.dstate p{margin:0;font-size:13px;line-height:1.6;color:var(--fg2)}
@@ -982,8 +1013,12 @@ html,.sc,.dbody,.plist,.wall{overflow-anchor:none}
 .nhead{display:flex;align-items:center;gap:10px;font-size:15px}.nhead b{font-weight:700}.nhead span{font-weight:500;color:var(--fg2)}
 .nhead .thm{width:32px;height:32px;border-radius:8px;background:var(--card);box-shadow:var(--sh)}
 .segt.nv button{height:30px;font-size:13px}
-.nmeta{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--fg3);padding-bottom:8px}
+.nmeta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--fg3);padding-bottom:8px}
 .nmeta .tb{font-size:11px;color:var(--red-ink);padding:0}
+.nmeta .tb.nsel{color:var(--fg2)}.nsel .kdot{display:inline-block;margin-right:5px;vertical-align:1px}
+.nmeta .htip{flex-basis:100%}
+/* 窄屏“选择项目”：名字和开关在第一行，数字换到第二行 */
+.srow .sl{flex:1 1 0}.srow .smeta{order:3;flex-basis:100%}
 .ct{padding:16px 16px 32px}
 .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
 .wall{flex-direction:column;overflow:visible}
@@ -1107,14 +1142,29 @@ function cmpU(a,b){return a.u<b.u?1:a.u>b.u?-1:0;}
 function sev(t){return t.wait?0:t.stuck?1:t.st==='返工中'?2:t.st==='进行中'?3:4;}
 function bySev(a,b){return sev(a)-sev(b)||cmpU(a,b);}
 // 派生数据：按任务分好的几组，挂在 D 上只算一次（数据换了 D 就是新对象）
-function prep(D){if(D._p)return D._p;var P={ri:{},sec:{},pi:{},open:[],wait:[],stuck:[],done:[],task:{}};
+// 自己选项目（B63）：hid = 被隐藏的项目名（名字 → true，只在浏览器里记）。被隐藏项目的卡在各处都当作不存在，过滤只在这里做一次：
+// projs / open / wait / stuck / done / probs 只含显示中的；task（详情用）、pi、stat（“选择项目”视图里每个项目自己的数）按全部算。
+// projs 里的 i 是项目在 D.projects 里的序号，窄屏项目栏的 key（p1、p2…）用它，隐藏别的项目时不变。
+// 格式有误：归到隐藏项目的跟着隐藏；认不出项目的（p 为空）和“找不到路径”一直显示。
+function prep(D,hid){hid=hid||{};var sig=JSON.stringify(Object.keys(hid).sort());if(D._p&&D._p.sig===sig)return D._p;
+  var P={sig:sig,hid:hid,ri:{},sec:{},pi:{},stat:{},projs:[],open:[],wait:[],stuck:[],done:[],task:{},hidN:0,hidWait:0};
+  function off(n){return hid[n]===true;}
   D.roles.forEach(function(r){P.ri[r[0]]=r[1];P.sec[r[0]]=r[2];});
-  D.projects.forEach(function(p){P.pi[p.name]=p.pi;});
-  D.tasks.forEach(function(t){P.task[t.k]=t;if(t.done)P.done.push(t);else{P.open.push(t);if(t.wait)P.wait.push(t);else if(t.stuck)P.stuck.push(t);}});
+  D.projects.forEach(function(p,i){P.pi[p.name]=p.pi;P.stat[p.name]={o:0,w:0,s:0,d:0};if(off(p.name))P.hidN++;else P.projs.push({name:p.name,pi:p.pi,i:i});});
+  D.tasks.forEach(function(t){P.task[t.k]=t;var st=Object.prototype.hasOwnProperty.call(P.stat,t.p)?P.stat[t.p]:null,x=off(t.p);
+    if(t.done){if(st)st.d++;if(!x)P.done.push(t);return;}
+    if(st){st.o++;if(t.wait)st.w++;else if(t.stuck)st.s++;}
+    if(x){if(t.wait)P.hidWait++;return;}
+    P.open.push(t);if(t.wait)P.wait.push(t);else if(t.stuck)P.stuck.push(t);});
   P.wait.sort(function(a,b){return -cmpU(a,b);});
   P.stuck.sort(function(a,b){return (b.rw*2+b.days)-(a.rw*2+a.days);});
-  P.done.sort(cmpU);P.errN=D.problems.length+D.missing.length;
+  P.done.sort(cmpU);P.probs=D.problems.filter(function(e){return !off(e.p);});P.errN=P.probs.length+D.missing.length;
   D._p=P;return P;}
+// “选择项目”入口上的字：没有隐藏时是“选择项目”，有隐藏时是“已隐藏 N 个”（只数当前存在的项目）；
+// 隐藏的项目里有等你决定时另有一句提示（入口上的小圆点 + 悬停 / 键盘聚焦时的文字），卡住不提示
+function hidLabel(P){return P.hidN?'已隐藏 '+P.hidN+' 个':'选择项目';}
+function hidTip(P){return P.hidWait?'隐藏的项目里有 '+P.hidWait+' 件等你决定':'';}
+function hidAria(P){var t=hidTip(P);return hidLabel(P)+(t?'，'+t:'');}
 function piOf(P,p){if(Object.prototype.hasOwnProperty.call(P.pi,p))return P.pi[p];var c=(p||'?').trim().charAt(0)||'?';return /[a-z]/i.test(c)?c.toUpperCase():c;}
 function ri(P,r){return Object.prototype.hasOwnProperty.call(P.ri,r)?P.ri[r]:(r||'?').charAt(0);}
 // 卡片墙的分组：只显示范围内有未完成卡的板块（一个都没有时按第一个板块）。t.sec 是卡所在的板块，
@@ -1150,7 +1200,8 @@ function sideView(S,D,P,v){var W=P.wait.length,Sn=P.stuck.length;
     return h('button',{type:'button','class':'vbtn'+(on?' on':''),'data-act':'view','data-v':x[0],'aria-current':on?'page':null},[h('span',{'class':'lb'},[x[1]]),
       x[0]==='overview'?[W?h('span',{'class':'pill w',title:'等你决定','data-num':'v-w'},[W]):null,Sn?h('span',{'class':'pill s',title:'卡住','data-num':'v-s'},[Sn]):null]
       :h('span',{'class':'c3','data-num':'v-'+x[0]},[x[0]==='stages'?P.open.length:P.done.length])]);});
-  var list=D.projects.map(function(p){var l=P.open.filter(function(t){return t.p===p.name;}),w=0,s=0,exp=!!S.exp[p.name],cur=S.view==='project'&&S.proj===p.name;
+  var tip=hidTip(P),selOn=S.view==='select';
+  var list=P.projs.map(function(p){var l=P.open.filter(function(t){return t.p===p.name;}),w=0,s=0,exp=!!S.exp[p.name],cur=S.view==='project'&&S.proj===p.name;
     l.forEach(function(t){if(t.wait)w++;else if(t.stuck)s++;});
     var ks=l.filter(function(t){return t.st!=='待开始';}).sort(bySev);
     return h('div',{'class':'pblk'},[h('div',{'class':'prow'+(cur?' on':'')},[
@@ -1167,27 +1218,33 @@ function sideView(S,D,P,v){var W=P.wait.length,Sn=P.stuck.length;
   return h('aside',{'class':'side','aria-label':'导航'},[
     h('div',{'class':'brand'},[logo(24),h('b',null,['SoloCo']),h('span',null,['看板'])]),
     h('nav',{'class':'vnav','aria-label':'视图'},views),
-    h('div',{'class':'plh'},[h('span',null,['项目']),h('span',{'class':'tn'},[D.projects.length])]),
+    h('div',{'class':'plh'},[h('span',null,['项目']),h('span',{'class':'tn','data-num':'pl-n'},[P.projs.length]),h('span',{'class':'fx'}),
+      h('button',{type:'button','class':'plb'+(selOn?' on':''),'data-act':'view','data-v':'select',title:'选择要看哪些项目','aria-label':'选择项目','aria-current':selOn?'page':null},['选择'])]),
     h('div',{'class':'plist','data-k':'plist'},[list,miss]),
+    h('div',{'class':'phw'},[P.hidN?h('button',{type:'button','class':'phid hid'+(selOn?' on':''),'data-act':'view','data-v':'select','aria-label':hidAria(P)},[
+      h('span',{'class':'fx'},[hidLabel(P)]),tip?h('span',{'class':'kdot w'}):null,'›']):null,
+      P.hidN&&tip?h('span',{'class':'htip','aria-hidden':'true'},[tip]):null]),
     h('div',{'class':'sfoot'},[P.errN?h('button',{type:'button','class':'errbtn'+(S.view==='errors'?' on':''),'data-act':'view','data-v':'errors'},[h('span',{'class':'ebang'},['!']),h('span',{'class':'fx'},['格式有误 '+P.errN+' 处']),'›']):null,
       h('div',{'class':'segt',role:'group','aria-label':'主题'},[['light','浅色'],['dark','深色']].map(function(o){return h('button',{type:'button','data-act':'theme','data-t':o[0],'aria-pressed':v.theme===o[0]?'true':'false'},[o[1]]);}))])]);}
 
-function railView(S,D,P,v){var W=P.wait.length,Sn=P.stuck.length;
+function railView(S,D,P,v){var W=P.wait.length,Sn=P.stuck.length,tip=hidTip(P);
   return h('aside',{'class':'rail','aria-label':'导航'},[logo(28),
     [['overview','总览'],['stages','环节'],['done','完成']].map(function(x){var on=S.view===x[0];
       return h('button',{type:'button','class':'rbtn'+(on?' on':''),'data-act':'view','data-v':x[0],title:{overview:'总览',stages:'按环节',done:'已完成'}[x[0]],'aria-current':on?'page':null},[x[1],
         x[0]==='overview'&&W+Sn?h('span',{'class':'rdot '+(W?'w':'s')}):null]);}),
     h('span',{'class':'rsep'}),
-    h('div',{'class':'rlist','data-k':'rlist'},D.projects.map(function(p){var l=P.open.filter(function(t){return t.p===p.name;}),w=l.some(function(t){return t.wait;}),s=l.some(function(t){return t.stuck;}),on=S.view==='project'&&S.proj===p.name;
+    h('div',{'class':'rlist','data-k':'rlist'},P.projs.map(function(p){var l=P.open.filter(function(t){return t.p===p.name;}),w=l.some(function(t){return t.wait;}),s=l.some(function(t){return t.stuck;}),on=S.view==='project'&&S.proj===p.name;
       return h('button',{type:'button','class':'rproj'+(p.pi.length>1?' two':'')+(on?' on':''),'data-act':'proj','data-p':p.name,title:p.name,'aria-label':p.name,'aria-current':on?'page':null},[p.pi,(w||s)?h('span',{'class':'rpd '+(w?'w':'s')}):null]);})),
+    h('button',{type:'button','class':'rsel hid'+(S.view==='select'?' on':''),'data-act':'view','data-v':'select',title:tip?null:hidLabel(P),'aria-label':hidAria(P)},[
+      P.hidN?'隐藏 '+P.hidN:'选择',tip?h('span',{'class':'rdot w'}):null,tip?h('span',{'class':'htip'},[tip]):null]),
     P.errN?h('button',{type:'button','class':'rerr','data-act':'view','data-v':'errors',title:'格式有误 '+P.errN+' 处'},['! '+P.errN]):null,
     h('button',{type:'button','class':'thm','data-act':'theme',title:v.theme==='dark'?'切换到浅色':'切换到深色','aria-label':v.theme==='dark'?'切换到浅色':'切换到深色'},[h('i')])]);}
 
-function narrowTop(S,D,P,v){var cur=S.view==='project'?projKey(D,S.proj):'p0';
+function narrowTop(S,D,P,v){var cur=S.view==='project'?projKey(D,S.proj):'p0',tip=hidTip(P);
   var seg=function(key,name,count,dot,act){var on=key===cur;return h('button',{type:'button','class':'seg'+(on?' on':''),'data-k':key,'data-act':'proj','data-p':act,'aria-pressed':on?'true':'false'},[
     h('span',{'class':'pj-n ell'},[name]),dot?h('span',{'class':'pdot '+dot}):null,h('span',{'class':'c3'},[count])]);};
-  var segs=D.projects.map(function(p,i){var l=P.open.filter(function(t){return t.p===p.name;});
-    return seg('p'+(i+1),p.name,l.length,l.some(function(t){return t.wait;})?'w':l.some(function(t){return t.stuck;})?'s':'',p.name);});
+  var segs=P.projs.map(function(p){var l=P.open.filter(function(t){return t.p===p.name;});
+    return seg('p'+(p.i+1),p.name,l.length,l.some(function(t){return t.wait;})?'w':l.some(function(t){return t.stuck;})?'s':'',p.name);});
   D.missing.forEach(function(m){segs.push(h('button',{type:'button','class':'seg',disabled:true,title:'找不到路径：'+m.path},[h('span',{'class':'ell'},[m.name]),'⚠']));});
   var chev=function(d,dir,label){return h('button',{type:'button','class':'pj-arr','data-dir':dir,'aria-label':label,'aria-disabled':'true'},[h('span',{text:d})]);};
   return h('div',{'class':'ntop'},[
@@ -1198,7 +1255,9 @@ function narrowTop(S,D,P,v){var cur=S.view==='project'?projKey(D,S.proj):'p0';
     h('div',{'class':'pj'},[h('div',{'class':'pj-track','data-k':'pj-track'},[seg('p0','全部',P.open.length,'',''),chev('‹','-1','项目栏向左翻'),
       h('div',{'class':'pj-sc','data-k':'pj-sc'},segs),chev('›','1','项目栏向右翻')])]),
     h('div',{'class':'nmeta'},[h('span',{'class':'tn'},[v.check]),h('span',{'class':'fx'}),
-      P.errN?h('button',{type:'button','class':'tb','data-act':'view','data-v':'errors'},['格式有误 '+P.errN+' 处 ›']):null])]);}
+      h('button',{type:'button','class':'tb nsel hid','data-act':'view','data-v':'select','aria-label':hidAria(P)},[tip?h('span',{'class':'kdot w'}):null,hidLabel(P)+' ›']),
+      P.errN?h('button',{type:'button','class':'tb','data-act':'view','data-v':'errors'},['格式有误 '+P.errN+' 处 ›']):null,
+      tip?h('span',{'class':'htip','aria-hidden':'true'},[tip]):null])]);}
 
 function overview(S,D,P){var W=P.wait.length,Sn=P.stuck.length,Ws='停在你这里，拍板后才能往下走';
   var stat=function(kind,label,n,act,arg){var hot=(kind==='w'||kind==='s')?(n?' '+kind:''):' '+kind;
@@ -1208,6 +1267,10 @@ function overview(S,D,P){var W=P.wait.length,Sn=P.stuck.length,Ws='停在你这�
     stat('o','未完成',P.open.length,'view','stages'),stat('d','已完成',P.done.length,'view','done')])];
   if(!D.tasks.length){out.push(h('div',{'class':'box hello'},[h('i'),h('b',null,['还没有读到任何任务']),
     h('span',null,['在 '+D.cfgNames.join('、')+' 的任务文件夹里放入 状态.md'+(D.mode==='live'?'，看板会自动出现。':'，然后重新运行脚本。')])]));return out;}
+  // 有任务，但项目全被隐藏了（B63）：和上面“真的没有任务”分开提示
+  if(!P.projs.length&&P.hidN){out.push(h('div',{'class':'box hello'},[h('i'),h('b',null,['所有项目都被隐藏了']),
+    h('span',null,['看板上的 '+P.hidN+' 个项目都被关掉了，打开想看的项目就能看到任务。']),
+    h('button',{type:'button','class':'tb','data-act':'view','data-v':'select'},['选择项目'])]));return out;}
   out.push(h('div',{'class':'ov2'},[
     h('section',{'class':'sec',id:'sec-wait',tabindex:'-1','aria-label':'等你决定'},[
       h('div',{'class':'sh'},[h('span',{'class':'ic w'},['!']),h('h2',null,['等你决定']),h('span',{'class':'n w','data-num':'sh-w'},[W]),h('span',{'class':'note'},[Ws])]),
@@ -1264,8 +1327,23 @@ function doneSection(S,D,P,proj){var list=doneSel(D,P,S.range,proj),n=doneOf(P,p
 function errorsView(S,D,P){var n=P.errN;
   return [h('section',{'class':'sec'},[h('div',{'class':'sh'},[h('span',{'class':'ic s'},['!']),h('h2',null,['格式有误']),h('span',{'class':'n s'},[n]),h('span',{'class':'note'},['这些状态卡没有上看板，改好后'+(D.mode==='live'?'下一次检查会自动出现':'重新运行脚本')])]),
     h('div',{'class':'panel'},n?[D.missing.map(function(m){return h('div',{'class':'erow miss'},[h('span',{'class':'epath'},[h('span',{'class':'mtag'},['找不到路径']),m.path]),h('span',{'class':'emsg'},['项目「'+m.name+'」的目录不存在，检查配置里的路径'])]);}),
-      D.problems.map(function(e){return openA('erow fp'+(S.sel===e.k?' on':''),'err-'+e.k,e,[h('span',{'class':'epath',title:e.k},[e.short]),h('span',{'class':'emsg'},[e.msg])]);})]
+      P.probs.map(function(e){return openA('erow fp'+(S.sel===e.k?' on':''),'err-'+e.k,e,[h('span',{'class':'epath',title:e.k},[e.short]),h('span',{'class':'emsg'},[e.msg])]);})]
       :[h('div',{'class':'empty'},['没有格式有误的状态卡。'])])])];}
+
+// “选择项目”视图（B63）：列出全部目录存在的项目（顺序同左栏，行不挪位置），每行一个开关，点了立即生效。
+// 每行的数是这个项目自己的（隐藏的也照实显示）。目录不存在的项目不在这里（要去改配置，不该藏起来）。
+function selectView(S,D,P){var n=D.projects.length,hn=P.hidN;
+  return [h('section',{'class':'sec','aria-label':'选择项目'},[h('div',{'class':'sh'},[h('h2',null,['选择项目']),h('span',{'class':'note','data-num':'sel-n'},['显示 '+(n-hn)+' · 隐藏 '+hn]),h('span',{'class':'fx'}),
+      h('button',{type:'button','class':'tb','data-act':'showall','aria-disabled':hn?null:'true'},['全部显示'])]),
+    h('div',{'class':'snote'},['不想看的项目可以关掉，只影响这台电脑上的这个浏览器。']),
+    h('div',{'class':'panel'},n?D.projects.map(function(p){var off=P.hid[p.name]===true,st=P.stat[p.name];
+      return h('div',{'class':'srow'+(off?' off':''),'data-k':'sel-'+p.name},[
+        h('span',{'class':'sl'},[h('span',{'class':sqc('sq16',p.pi)},[p.pi]),h('span',{'class':'ell',title:p.name},[p.name])]),
+        h('span',{'class':'smeta'},[h('span',null,['未完成 '+st.o]),st.w?h('span',{'class':'pill sm w'},['等你决定 '+st.w]):null,
+          st.s?h('span',{'class':'pill sm s'},['卡住 '+st.s]):null,st.d?h('span',null,['已完成 '+st.d]):null]),
+        h('button',{type:'button','class':'sw',role:'switch','aria-checked':off?'false':'true','aria-label':p.name+'，'+(off?'隐藏':'显示'),'data-act':'hide','data-p':p.name},[
+          h('span',{'class':'st'},[off?'隐藏':'显示']),h('i')])]);})
+      :[h('div',{'class':'empty'},['还没有项目。'])])])];}
 
 // ---- 详情
 function fcell(label,val,o){o=o||{};return h('div',{'class':'fc'},[h('span',{'class':'k'},[label]),h('span',{'class':'v'+(o.cls?' '+o.cls:'')},[o.icon||null,h('span',{'class':'ell',title:o.title||null},[val])]),o.sub?h('span',{'class':'sub'+(o.subRed?' red':'')},[o.sub]):null]);}
@@ -1316,14 +1394,15 @@ function detailView(S,D,P,v){var t=P.task[S.sel],info=t||null;
   if(!info)D.problems.forEach(function(e){if(e.k===S.sel)info=e;});
   if(!info){var d0=(S.det&&S.det.data)||(D.details||{})[S.sel];info={p:d0?d0.p:'',n:d0?d0.n:(S.sel.split(/[\\/]/).slice(-2,-1)[0]||'')};}
   return h('aside',{'class':'det',role:v.overlay?'dialog':'complementary','aria-modal':v.overlay?'true':null,'aria-label':'任务详情：'+info.n},[
-    h('div',{'class':'dhead'},[info.p?h('button',{type:'button','class':'dcrumb ell','data-act':'proj','data-p':info.p,title:info.p},[info.p]):null,info.p?h('span',{'class':'crsep'},['›']):null,
+    h('div',{'class':'dhead'},[!info.p?null:P.hid[info.p]===true?h('span',{'class':'dcrumb nb ell',title:info.p+'（已隐藏）'},[info.p])
+        :h('button',{type:'button','class':'dcrumb ell','data-act':'proj','data-p':info.p,title:info.p},[info.p]),info.p?h('span',{'class':'crsep'},['›']):null,
       h('span',{'class':'dname ell',title:info.n},[info.n]),h('button',{type:'button','class':'dx','data-act':'close','aria-label':'关闭详情（Esc）',title:'关闭（Esc）'},[h('i'),h('i')])]),
     h('div',{'class':'dbody','data-k':'dbody'},detailBody(S,D,P,info))]);}
 
 // 整页。v = 和数据无关的显示条件：theme、overlay（详情是否覆盖式）、check（检查状态文字）
-function view(S,D,v){var P=prep(D),body;
-  if(S.view==='overview')body=overview(S,D,P);else if(S.view==='done')body=doneView(S,D,P);else if(S.view==='errors')body=errorsView(S,D,P);else body=wallView(S,D,P);
-  var cur=S.view==='project'?S.proj:{overview:'总览',stages:'按环节',done:'已完成',errors:'格式有误'}[S.view];
+function view(S,D,v){var P=prep(D,S.hid),body;
+  if(S.view==='overview')body=overview(S,D,P);else if(S.view==='done')body=doneView(S,D,P);else if(S.view==='errors')body=errorsView(S,D,P);else if(S.view==='select')body=selectView(S,D,P);else body=wallView(S,D,P);
+  var cur=S.view==='project'?S.proj:{overview:'总览',stages:'按环节',done:'已完成',errors:'格式有误',select:'选择项目'}[S.view];
   var hide=v.overlay&&S.sel?{inert:true,'aria-hidden':'true'}:{};
   // pad：卡片墙末尾留出浮层宽度的空白。详情开着时有；关详情时先把卡片墙滚回去，滚完才去掉（B56，见页面脚本 unpad）
   return h('div',{id:'app','class':'app'+(S.sel?' has-sel':'')+(S.sel||S.pad?' pad':''),'data-view':S.view},[
@@ -1378,22 +1457,26 @@ function setTheme(t){if(t!=='light'&&t!=='dark')t=curTheme()==='dark'?'light':'d
 
 # 页面脚本主体：状态、事件、详情、刷新。
 # 状态（视图、选中项目、选中卡、展开的项目、已完成范围）都在内存里；视图、项目、范围三项另存 localStorage 的 soloco-board。
+# 被隐藏的项目名（B63）另存 soloco-board-hidden（JSON 数组，只存名字）；读不了或内容坏了当成都不隐藏，存不了时只在本次打开期间有效。
 # 服务模式：前台时每 30 秒问 /fingerprint，变了才取 /data，按 key 局部更新并做 FLIP；详情开着时同时重取 /detail。
 # 页面不再整页重新加载。prefers-reduced-motion: reduce 时所有动画都不做。
 PAGE_JS = r"""(function(){
 /*@CORE@*/
 /*@PJ@*/
 /*@THEME@*/
-var D=JSON.parse(document.getElementById('board-data').textContent),LIVE=D.mode==='live',K='__KEY__';
+var D=JSON.parse(document.getElementById('board-data').textContent),LIVE=D.mode==='live',K='__KEY__',HK='__HK__';
 var app=document.getElementById('app'),body=document.body;
-var S={view:'overview',proj:null,sel:null,exp:{},range:'10',pdone:false,det:null,opener:null,pad:false,wsl:{},wuser:{},wto:{}},checked=D.now.slice(11),seq=0,pj=null;
+// 隐藏名单按名字记：新出现的项目默认显示；已经不存在的名字留着不清理（项目可能只是暂时读不到），“全部显示”才清空
+function loadHid(){var o=Object.create(null);try{var a=JSON.parse(localStorage.getItem(HK)||'[]');if(Array.isArray(a))a.forEach(function(n){if(typeof n==='string'&&n)o[n]=true;});}catch(e){}return o;}
+function saveHid(){try{localStorage.setItem(HK,JSON.stringify(Object.keys(S.hid)));}catch(e){}}
+var S={view:'overview',proj:null,sel:null,exp:{},range:'10',pdone:false,det:null,opener:null,pad:false,wsl:{},wuser:{},wto:{},hid:loadHid()},checked=D.now.slice(11),seq=0,pj=null;
 var mqO=window.matchMedia('(max-width:1199.98px)'),mqN=window.matchMedia('(max-width:899.98px)'),mqR=window.matchMedia('(prefers-reduced-motion: reduce)');
-function hasProj(n){return D.projects.some(function(p){return p.name===n;});}
+function hasProj(n){return S.hid[n]!==true&&D.projects.some(function(p){return p.name===n;});}  // 存在而且没被隐藏
 try{var s=JSON.parse(localStorage.getItem(K)||'{}')||{};
   if(s.view==='overview'||s.view==='stages'||s.view==='done')S.view=s.view;
   if(typeof s.project==='string'&&s.project!=='全部'&&hasProj(s.project)){S.view='project';S.proj=s.project;}
   if(s.range==='10'||s.range==='7d'||s.range==='today')S.range=s.range;}catch(e){}
-function save(){try{localStorage.setItem(K,JSON.stringify({view:S.view==='project'||S.view==='errors'?'overview':S.view,project:S.view==='project'?S.proj:'全部',range:S.range}));}catch(e){}}
+function save(){try{localStorage.setItem(K,JSON.stringify({view:S.view==='project'||S.view==='errors'||S.view==='select'?'overview':S.view,project:S.view==='project'?S.proj:'全部',range:S.range}));}catch(e){}}
 function vis(){return {theme:curTheme(),overlay:mqO.matches,check:LIVE?'每 30 秒检查一次 · 上次 '+checked:D.stamp};}
 // 局部更新时滚动位置不变：morph 只搬节点，滚动一般会留着；浏览器的滚动锚定（scroll anchoring）在卡片换列时会挪滚动条，
 // 这里先记下各滚动区和整页的位置，换完再放回去（样式里也关了 overflow-anchor）
@@ -1403,9 +1486,15 @@ function render(){var keep=[].map.call(app.querySelectorAll('.sc,.dbody,.plist,.
   if(window.scrollY!==wy||window.scrollX!==wx)window.scrollTo(wx,wy);if(pj)pj.sync();}
 function scroller(){return mqN.matches?null:app.querySelector('.sc');}
 function toTop(){var sc=scroller();if(sc)sc.scrollTop=0;[].forEach.call(app.querySelectorAll('.wall'),function(w){w.scrollLeft=0;});}  // 换视图 / 换项目：回到顶部、卡片墙回到最左
-function go(v){S.view=v;S.pad=false;if(v!=='project')S.proj=null;save();render();toTop();}
+// 进“选择项目”先关掉详情：宽屏的详情浮层会盖住右边的开关和“全部显示”，鼠标点不到（别的视图里行和卡片本来就是用来开详情的，不关）
+function go(v){if(v==='select'&&S.sel)close();S.view=v;S.pad=false;if(v!=='project')S.proj=null;save();render();toTop();}
 function pick(p){S.pad=false;if(!p){S.proj=null;if(S.view==='project')S.view='overview';}else{S.view='project';S.proj=p;}save();render();toTop();}
 function fixState(){if(S.view==='project'&&!hasProj(S.proj)){S.view='overview';S.proj=null;}}
+// 隐藏名单变了之后（点开关，或别的标签页改了）：正选中的项目被隐藏就回总览；开着的详情属于“刚被隐藏”的项目就关掉。
+// 用 ?card= 直接打开的隐藏项目的卡不受影响：它的项目不是这一次才被隐藏的。
+function ownerOf(k){var i;for(i=0;i<D.tasks.length;i++)if(D.tasks[i].k===k)return D.tasks[i].p;for(i=0;i<D.problems.length;i++)if(D.problems[i].k===k)return D.problems[i].p;return '';}
+function hidChanged(old){var o=S.sel?ownerOf(S.sel):'';if(S.view==='project'&&!hasProj(S.proj)){fixState();save();}
+  if(o&&S.hid[o]===true&&old[o]!==true)close();else render();}
 // FLIP：fn 前后量 .fp[data-k] 的位置和 [data-num] 的数字
 function flip(fn){if(mqR.matches||!app.animate){fn();return;}var R={},N={},els=app.querySelectorAll('.fp[data-k]'),i,r,k,el;
   for(i=0;i<els.length;i++){r=els[i].getBoundingClientRect();if(r.width||r.height)R[els[i].getAttribute('data-k')]=r;}
@@ -1488,7 +1577,12 @@ document.addEventListener('click',function(e){var t=e.target.closest&&e.target.c
   else if(act==='pdone'){S.pdone=!S.pdone;render();if(S.pdone){var ps=app.querySelector('#sec-pdone');if(ps)ps.scrollIntoView({block:'nearest',behavior:mqR.matches?'auto':'smooth'});}}
   else if(act==='jump')jump(t.getAttribute('data-to'));
   else if(act==='retry'&&S.sel){loadDetail(S.sel,false);render();}
+  else if(act==='hide'){var hn=t.getAttribute('data-p'),old=Object.create(null),hk;for(hk in S.hid)old[hk]=true;
+    if(S.hid[hn]===true)delete S.hid[hn];else S.hid[hn]=true;saveHid();hidChanged(old);}
+  else if(act==='showall'){if(t.getAttribute('aria-disabled')==='true')return;S.hid=Object.create(null);saveHid();render();}
   else if(act==='copy')copy(t);});
+// 别的标签页改了隐藏名单：这边立刻跟上（同一个网址才共用存储）
+window.addEventListener('storage',function(e){if(e&&e.key!=null&&e.key!==HK)return;var old=S.hid;S.hid=loadHid();hidChanged(old);});
 document.addEventListener('keydown',function(e){if(e.key!=='Escape'||!S.sel)return;e.preventDefault();close();});
 // ---- 用户滚动（B56 返工 2）：详情开着时，卡片墙“真的滚了”而且“是用户滚的”才记 wuser。
 // 1. 用户操作只“预备”（arm），不直接算：横向滚轮 / Shift 滚轮（之后 400ms）、焦点在墙里按方向键 / Home / End / PageUp / PageDown（600ms）、

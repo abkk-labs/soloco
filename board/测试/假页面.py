@@ -94,7 +94,8 @@ var window={matchMedia:mm,addEventListener:function(t,f){(LW[t]=LW[t]||[]).push(
 var location={pathname:'/',search:SEARCH,hash:''};
 var history={state:null,replaceState:function(s,t,u){LOG.replace.push(u);var i=u.indexOf('?');location.search=i>=0?u.slice(i).split('#')[0]:'';}};
 var STORE=STORE0||{};
-var localStorage={getItem:function(k){return k in STORE?STORE[k]:null;},setItem:function(k,v){STORE[k]=String(v);}};
+// NOSTORE：模拟 localStorage 用不了（隐私模式等），读写都抛错
+var localStorage={getItem:function(k){if(NOSTORE)throw new Error('denied');return k in STORE?STORE[k]:null;},setItem:function(k,v){if(NOSTORE)throw new Error('denied');STORE[k]=String(v);}};
 var navigator={clipboard:{writeText:function(t){LOG.copy.push(t);return Promise.resolve();}}};
 function requestAnimationFrame(f){f();return 1;}
 var FETCH={};
@@ -114,6 +115,8 @@ function click(e,o){o=o||{};var ev={target:e,button:o.button||0,metaKey:!!o.meta
   preventDefault:function(){this.defaultPrevented=true;}};(LD.click||[]).forEach(function(f){f(ev);});return ev;}
 function key(k){var ev={key:k,defaultPrevented:false,preventDefault:function(){this.defaultPrevented=true;}};(LD.keydown||[]).forEach(function(f){f(ev);});return ev;}
 function byText(sel,t){return $$(sel).filter(function(e){return e.textContent.indexOf(t)>=0;})[0]||null;}
+// 别的标签页改了 localStorage：先改 STORE 再发 storage 事件
+function storageEvent(k,v){if(v===null)delete STORE[k];else STORE[k]=String(v);(LW.storage||[]).forEach(function(f){f({key:k,newValue:v});});}
 function setWidth(w){WIDTH=w;MQ.forEach(function(x){var m=x[0].match(/max-width:(\d+)/);if(m){var v=WIDTH<=+m[1];if(v!==x[1].matches){x[1].matches=v;(x[1]._L||[]).forEach(function(f){f();});}}});}
 """
 
@@ -131,11 +134,11 @@ def page_script() -> str:
 
 
 def run_page(test: unittest.TestCase, data: dict, steps: str, *, width: int = 1440, search: str = "", store: dict | None = None,
-             reduce: bool = False, fetch: dict | None = None, focus_visible: bool = True):
+             reduce: bool = False, fetch: dict | None = None, focus_visible: bool = True, no_storage: bool = False):
     """data = build.board_model(...) 的结果；steps = 页面脚本跑完后执行的 async 代码，最后 return 一个可 JSON 的值。"""
     node = node_or_skip(test)
     code = (f"var WIDTH={width},REDUCE={json.dumps(reduce)},SEARCH={json.dumps(search)},STORE0={json.dumps(store or {})},"
-            f"DATA={json.dumps(data, ensure_ascii=False)},FOCUS_VISIBLE={json.dumps(focus_visible)};" + DOM_JS
+            f"DATA={json.dumps(data, ensure_ascii=False)},FOCUS_VISIBLE={json.dumps(focus_visible)},NOSTORE={json.dumps(no_storage)};" + DOM_JS
             + f"FETCH={json.dumps(fetch or {}, ensure_ascii=False)};"
             + page_script()
             + "\n;(async function(){try{var R=await (async function(){" + steps + "})();"
