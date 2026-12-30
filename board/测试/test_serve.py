@@ -479,6 +479,31 @@ class DetailTest(ServeBase):
         d = self.detail(path)
         self.assertEqual((d["kind"], d["raw"], d["errors"]), ("raw", "", ["文件为空"]))
 
+    def test_loose_card_same_as_static(self):
+        # B62：少了开头 ---、更新时间只有日期的卡，/data 和 /detail 都当正常卡，和静态页同一份结果
+        path = self.proj / "2026-12-05-A07-宽松" / "状态.md"
+        path.parent.mkdir()
+        path.write_text(card_text(任务="宽松", 更新时间="2026-12-03").split("---\n", 1)[1] + "\n- 12-03 09:00 工程师：开工\n", encoding="utf-8")
+        self.assertFalse(path.read_text(encoding="utf-8").startswith("---"))
+        data = json.loads(self.get("/data")[2])
+        static = self.static_model()
+        self.assertEqual(data["problems"], [])
+        self.assertEqual(static["problems"], [])
+        (t,) = [t for t in data["tasks"] if t["n"] == "宽松"]
+        (st,) = [t for t in static["tasks"] if t["n"] == "宽松"]
+        self.assertEqual({k: v for k, v in t.items() if k != "href"}, {k: v for k, v in st.items() if k != "href"})
+        self.assertEqual((t["u"], t["days"], t["stale"]), ("2026-12-03", 4, True))
+        d = self.detail(path)
+        self.assertEqual((d["kind"], d["errors"], d["fieldErr"], d["stuck"]), ("ok", [], {}, "4 天没更新"))
+        self.assertEqual(d["body"], "正文\n\n- 12-03 09:00 工程师：开工")
+        sd = static["details"][str(path)]
+        self.assertEqual({k: d[k] for k in ("kind", "errors", "fieldErr", "stuck", "body", "fields", "tl")},
+                         {k: sd[k] for k in ("kind", "errors", "fieldErr", "stuck", "body", "fields", "tl")})
+        # 没有收尾 --- 的仍按原文显示并报错
+        path.write_text(path.read_text(encoding="utf-8").replace("---\n", ""), encoding="utf-8")
+        d = self.detail(path)
+        self.assertEqual((d["kind"], d["errors"]), ("raw", ["开头缺少 --- 包住的字段区"]))
+
     def test_read_failure(self):
         path = self.proj / "2026-12-06-A06-坏" / "状态.md"
         path.parent.mkdir()

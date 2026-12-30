@@ -125,6 +125,89 @@ class ValidationTest(Base):
         self.assertEqual(build.stuck_reasons(self.card("h", 更新时间="2026-12-04 21:23", 返工次数="2"), NOW, 3), ["已返工 2 次"])
 
 
+class LooseFormatTest(Base):
+    """B62：两种意思清楚的常见写法照常认——字段区少了开头那行 ---、更新时间只写了日期。"""
+
+    BODY = "\n- 12-07 10:00 项目负责人 → 工程师：派开发\n"
+
+    def raw(self, folder: str, text: str) -> build.Card:
+        path = self.root / folder / "状态.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+        return build.read_card(path, "Meadow")
+
+    def lines(self, **over) -> str:
+        return "".join(f"{k}: {v}\n" for k, v in dict(FIELDS, **over).items() if v is not None)
+
+    def test_missing_opening_fence_ok(self):
+        card = self.raw("a", self.lines() + "---\n" + self.BODY)
+        self.assertEqual(card.errors, [])
+        self.assertEqual(card.fields, FIELDS)
+        self.assertEqual(card.updated, datetime(2026, 12, 7, 10, 0))
+        self.assertEqual(build.split_body(card.text), self.BODY.strip("\n"))
+        # 和标准写法读出来的一样
+        std = self.raw("b", "---\n" + self.lines() + "---\n" + self.BODY)
+        self.assertEqual((std.errors, std.fields, build.split_body(std.text)), ([], card.fields, build.split_body(card.text)))
+        # BOM、开头空行、全角冒号、值里带冒号都不影响
+        card = self.raw("c", "\ufeff\n\n" + self.lines(等你决定="选A：还是B 12:30").replace("项目: ", "项目：") + "---\n")
+        self.assertEqual((card.errors, card.fields["项目"], card.fields["等你决定"]), ([], "Meadow", "选A：还是B 12:30"))
+
+    def test_missing_opening_fence_still_validates(self):
+        self.assertEqual(self.raw("a", self.lines(档位="中等") + "---\n").errors, ["档位 写成了「中等」，应为 小 / 中 / 大"])
+        self.assertEqual(self.raw("b", self.lines(任务=None) + "---\n").errors, ["缺少字段：任务"])
+
+    def test_still_errors_without_field_block(self):
+        no = ["开头缺少 --- 包住的字段区"]
+        for name, text in [
+            ("没有收尾", self.lines() + self.BODY),
+            ("开头是正文", "这张卡记 Meadow 首页改版\n" + self.lines() + "---\n"),
+            ("开头是标题", "# 状态：进行中\n" + self.lines() + "---\n"),
+            ("开头是进展记录", "- 12-07 10:00 项目负责人：先记一条\n---\n"),
+            ("字段中间夹正文", self.lines() + "下面是进展\n---\n"),
+            ("字段中间夹空行", "项目: Meadow\n\n" + self.lines(项目=None) + "---\n"),
+            ("只有一行分隔线", "---\n"),
+            ("标准写法没有收尾", "---\n" + self.lines()),
+        ]:
+            with self.subTest(name):
+                card = self.raw(name, text)
+                self.assertEqual((card.errors, card.fields), (no, {}))
+                self.assertEqual(build.split_body(card.text), "")
+
+    def test_date_only_is_midnight(self):
+        card = self.card("a", 更新时间="2026-12-06")
+        self.assertEqual((card.errors, card.field_errors), ([], {}))
+        self.assertEqual(card.updated, datetime(2026, 12, 6, 0, 0))
+        self.assertEqual(card.fields["更新时间"], "2026-12-06")  # 字段原样显示，不补时分
+
+    def test_other_time_spellings_still_error(self):
+        for i, bad in enumerate(["12月6日", "2026/12/06", "2026-12-06 10点", "2026-12-06T10:00", "2026-13-01", "2026-12-6", "12-06 10:00", "昨天"]):
+            with self.subTest(bad):
+                card = self.card(f"t{i}", 更新时间=bad)
+                self.assertEqual(card.errors, [f"更新时间 格式不对：「{bad}」，应为 YYYY-MM-DD HH:MM"])
+                self.assertEqual(card.field_errors, {"更新时间": "格式不对"})
+
+    def test_date_only_stale_counts_from_midnight(self):
+        # NOW = 12-07 21:23，stale_days = 3：从当天 00:00 起算整天数
+        self.assertEqual(build.stuck_reasons(self.card("a", 更新时间="2026-12-04"), NOW, 3), [])  # 3 天 21 小时
+        self.assertEqual(build.stuck_reasons(self.card("b", 更新时间="2026-12-03"), NOW, 3), ["4 天没更新"])  # 4 天 21 小时
+        # 边界：now 正好是 00:00 时满 4 个整天才算
+        self.assertEqual(build.stuck_reasons(self.card("c", 更新时间="2026-12-03"), datetime(2026, 12, 6, 23, 59), 3), [])
+        self.assertEqual(build.stuck_reasons(self.card("d", 更新时间="2026-12-03"), datetime(2026, 12, 7, 0, 0), 3), ["4 天没更新"])
+
+    def test_both_not_in_bad_list(self):
+        loose = self.raw("x", self.lines(任务="宽松", 更新时间="2026-12-03") + "---\n" + self.BODY)
+        config = {"stale_days": 3, "projects": [{"name": "Meadow", "path": str(self.root)}]}
+        m = build.board_model([loose], [], config, NOW, [])
+        self.assertEqual(loose.errors, [])
+        self.assertEqual(m["problems"], [])
+        (t,) = m["tasks"]
+        self.assertEqual((t["n"], t["u"], t["days"], t["ago"], t["stale"]), ("宽松", "2026-12-03", 4, "4 天前", True))
+        d = build.detail_data(loose, loose.text, NOW, 3)
+        self.assertEqual((d["kind"], d["errors"], d["fieldErr"], d["stuck"]), ("ok", [], {}, "4 天没更新"))
+        self.assertEqual(d["body"], self.BODY.strip("\n"))
+        self.assertEqual(len(d["tl"]), 1)
+
+
 def model_of(page: str) -> dict:
     """从生成的页面里取出嵌进去的数据。"""
     raw = page.split('<script type="application/json" id="board-data">', 1)[1].split("</script>", 1)[0]

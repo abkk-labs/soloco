@@ -149,19 +149,57 @@ def find_cards(root: Path) -> list[Path]:
     return sorted(found)
 
 
+def field_cut(line: str) -> int:
+    """最先出现的冒号（半角或全角都算）的位置，没有返回 -1；值里的冒号原样保留。"""
+    return min((i for i in (line.find(":"), line.find("：")) if i != -1), default=-1)
+
+
+def is_field_line(line: str) -> bool:
+    """像不像一行「字段: 值」：冒号前是不含空白的字段名，且不是列表、标题、引用、表格这类正文行。
+    只用来认缺开头 --- 的字段区（B62）；进展记录「- 12-08 15:30 岗位：内容」冒号前有空格，不会被认成字段。"""
+    cut = field_cut(line)
+    key = line[:cut].strip() if cut != -1 else ""
+    return bool(key) and not any(ch.isspace() for ch in key) and key[0] not in "-*#>|`"
+
+
+def front_matter_span(lines: list[str]) -> tuple[int, int] | None:
+    """字段区在哪：返回（第一行字段的下标，收尾 --- 的下标）；认不出返回 None。
+    标准写法是两行 --- 包住。少了开头那行 --- 也认（B62）：第一行就是字段行，往下连续都是字段行，直到一行 --- 收尾；
+    中间夹了别的行（含空行）或没有收尾的不认。开头的空行都跳过。"""
+    start = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if start is None:
+        return None
+    if lines[start].strip() == "---":
+        for i in range(start + 1, len(lines)):
+            if lines[i].strip() == "---":
+                return start + 1, i
+        return None
+    for i in range(start, len(lines)):
+        if lines[i].strip() == "---":
+            return (start, i) if i > start else None
+        if not is_field_line(lines[i]):
+            return None
+    return None
+
+
 def parse_front_matter(text: str) -> dict[str, str] | None:
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
+    lines = text.lstrip("\ufeff").splitlines()
+    span = front_matter_span(lines)
+    if span is None:
         return None
     fields: dict[str, str] = {}
-    for line in lines[1:]:
-        if line.strip() == "---":
-            return fields
-        # 按最先出现的冒号（半角或全角都算）切开；值里的冒号原样保留
-        cut = min((i for i in (line.find(":"), line.find("：")) if i != -1), default=-1)
+    for line in lines[span[0]:span[1]]:
+        cut = field_cut(line)
         if cut != -1:
             fields[line[:cut].strip()] = line[cut + 1:].strip()
-    return None
+    return fields
+
+
+def parse_updated(value: str) -> datetime:
+    """更新时间：标准写法 YYYY-MM-DD HH:MM；只写了日期（YYYY-MM-DD）按当天 00:00 算（B62）。其他写法抛 ValueError。"""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return datetime.strptime(value, "%Y-%m-%d")
+    return datetime.strptime(value, TIME_FORMAT)
 
 
 def read_card(path: Path, source: str = "") -> Card:
@@ -199,7 +237,7 @@ def read_card(path: Path, source: str = "") -> Card:
             fe["返工次数"] = "不是整数"
     if fields.get("更新时间"):
         try:
-            card.updated = datetime.strptime(fields["更新时间"], TIME_FORMAT)
+            card.updated = parse_updated(fields["更新时间"])
         except ValueError:
             card.errors.append(f"更新时间 格式不对：「{fields['更新时间']}」，应为 YYYY-MM-DD HH:MM")
             fe["更新时间"] = "格式不对"
@@ -497,14 +535,12 @@ def parse_timeline(body: str, now: datetime) -> list[dict]:
 
 
 def split_body(text: str) -> str:
-    """状态卡正文：字段区（两行 --- 之间）后面的部分。没有字段区时返回空串。"""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
+    """状态卡正文：字段区后面的部分（字段区怎么认见 front_matter_span）。没有字段区时返回空串。"""
+    lines = text.lstrip("\ufeff").splitlines()
+    span = front_matter_span(lines)
+    if span is None:
         return ""
-    for i, line in enumerate(lines[1:], 1):
-        if line.strip() == "---":
-            return "\n".join(lines[i + 1:]).strip("\n")
-    return ""
+    return "\n".join(lines[span[1] + 1:]).strip("\n")
 
 
 def detail_data(card: Card, text: str | None, now: datetime, stale_days: int) -> dict:
